@@ -1,12 +1,9 @@
 \documentclass[sigconf, balance=false]{acmart}
 
-\setcopyright{acmlicensed}
-\copyrightyear{2026}
-\acmYear{2026}
-\acmDOI{XXXXXXX.XXXXXXX}
-
-\acmConference[ACM Conf '26]{Make sure to enter the correct conference title from your rights confirmation email}{2026}{Location, Country}
-\acmISBN{978-1-4503-XXXX-X/2026/XX}
+\setcopyright{none}
+\settopmatter{printacmref=false, printccs=true, printfolios=true}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+\acmConference[Cloud-Native Empirical SE '26]{Empirical Software Engineering and Cloud-Native Resilience}{2026}{Recife, PE, Brazil}
 
 \AtBeginDocument{%
   \providecommand\BibTeX{{%
@@ -20,12 +17,13 @@
 \usepackage{multirow}
 \usepackage{stfloats}
 \usepackage{placeins}
-\usepackage{enumitem}
 \usepackage{xurl}
 
-% Relax line-breaking penalties in narrow two-column layout to prevent margin overflows
+% Relax line-breaking penalties and list margins in narrow two-column layout
 \emergencystretch=1.5em
 \sloppy
+\setlength{\leftmargini}{1.2em}
+\setlength{\leftmarginii}{1.1em}
 
 % Tune float placement parameters so figures and tables stay close to their text
 \renewcommand{\topfraction}{0.95}
@@ -76,7 +74,7 @@
 \renewcommand{\shortauthors}{Silva et al.}
 
 \begin{abstract}
-Chaos engineering has emerged as an essential empirical discipline for uncovering latent vulnerabilities in cloud-native microservices orchestrated by Kubernetes. However, injecting controlled perturbations without mature, cross-layer telemetry risks inducing unobservable cascading failures or misattributing root causes. While recent studies propose coupling fault injection with observability toolchains, the literature lacks controlled experimental evaluations that decouple symptom detection from root-cause diagnosis across distinct observability maturity levels and instrumentation overheads. Grounded in experimental software engineering guidelines, this paper presents a controlled $2\times2$ factorial experiment evaluating automated root-cause analysis (RCA) and steady-state instrumentation overhead on a polyglot microservice benchmark (CNCF OpenTelemetry Astronomy Shop) subjected to 30 paired, stratified Chaos Mesh campaigns spanning network degradation, pod termination, and CPU saturation. We compare three diagnostic regimes: native Kubernetes CLI inspection (OMM Level 2), monomodal distributed tracing (OMM Level 3), and correlated multimodal observability combining metrics, logs, and exclusive span self-time decomposition (OMM Level 4). Our empirical findings reveal that monomodal distributed tracing suffers from a critical \textit{Cascading Span Bias}, resulting in $0.00\%$ root-cause accuracy ($30/30$ upstream misattributions), whereas native CLI inspection resolves only $20.00\%$ ($6/30$) of faults due to blindness toward process-invisible resource and network degradation. Conversely, multimodal correlation achieves $83.33\%$ diagnostic accuracy ($25/30$, Fisher's exact $p = 7.74 \times 10^{-7}$, McNemar's $p = 7.83 \times 10^{-5}$) and reduces median diagnostic latency ($MTTDiag$) by $94.24\%$ from $300.00\,\text{s}$ to $17.27\,\text{s}$ (Wilcoxon $p = 3.06 \times 10^{-5}$, Vargha-Delaney $\hat{A}_{12} = 0.817$), while maintaining steady-state CPU instrumentation overhead within $9.51\% \pm 2.14\%$ ($p = 6.52 \times 10^{-9}$).
+Chaos engineering has emerged as an essential empirical discipline for uncovering latent vulnerabilities in cloud-native microservices orchestrated by Kubernetes. However, injecting controlled perturbations without mature, cross-layer telemetry risks inducing unobservable cascading failures or misattributing root causes. While recent studies propose coupling fault injection with observability toolchains, the literature lacks controlled experimental evaluations that decouple symptom detection from root-cause diagnosis across distinct observability maturity levels and instrumentation overheads. Grounded in experimental software engineering guidelines, this paper presents a two-phase controlled experiment on a polyglot microservice benchmark (CNCF OpenTelemetry Astronomy Shop): (1) a paired one-factor, three-treatment randomized block design across $N=30$ stratified Chaos Mesh campaigns spanning network degradation, pod termination, and CPU saturation to evaluate automated root-cause analysis (RCA), coupled with (2) a steady-state baseline comparison ($N=30$) to quantify telemetry resource overhead. We compare three diagnostic regimes: native Kubernetes CLI inspection (OMM Level 2), naive monomodal distributed tracing based on inclusive span duration ranking (OMM Level 3), and correlated multimodal observability combining Prometheus metrics, Loki logs, and exclusive span self-time decomposition (OMM Level 4). Our empirical findings reveal that naive monomodal trace analysis suffers from a critical \textit{Cascading Span Bias}, resulting in $0.00\%$ root-cause accuracy ($30/30$ false alerts at a median of $18.66\,\text{s}$, corresponding to $300.00\,\text{s}$ accuracy-penalized latency), whereas native CLI inspection resolves only $20.00\%$ ($6/30$) of faults due to blindness toward process-invisible resource and network degradation. Conversely, multimodal correlation combined with intra-trace self-time decomposition achieves $83.33\%$ diagnostic accuracy ($25/30$, Fisher's exact $p = 7.74 \times 10^{-7}$, McNemar's $p = 7.83 \times 10^{-5}$, both significant under Holm-Bonferroni correction at $\alpha/3 = 0.0167$) and reduces median diagnostic latency ($MTTDiag$) by $94.24\%$ from $300.00\,\text{s}$ to $17.27\,\text{s}$ (raw Wilcoxon $p = 3.06 \times 10^{-5}$, accuracy-penalized Wilcoxon $p = 1.35 \times 10^{-4}$, Vargha-Delaney $\hat{A}_{12} = 0.817$), while bounding the dedicated observability control-plane CPU footprint to $9.51\% \pm 2.14\%$ of the instrumented workload ($p = 6.52 \times 10^{-9}$).
 \end{abstract}
 
 \begin{CCSXML}

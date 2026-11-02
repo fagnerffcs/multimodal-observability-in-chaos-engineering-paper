@@ -3,22 +3,66 @@
 
 Figure~\ref{fig:chaos_obs_arch} illustrates the closed-loop experimental architecture integrating declarative Chaos Engineering (Chaos Mesh) with the PANOPTES multimodal observability pipeline. Telemetry emitted across the Kubernetes cluster is ingested via the OpenTelemetry Collector using the OpenTelemetry Protocol (OTLP) and routed to three specialized backends: \textbf{Prometheus} (container \texttt{cgroup} CPU/memory metrics, pod restart counters, and span metrics), \textbf{Grafana Loki} (structured container log streams), and \textbf{Grafana Tempo} (distributed trace spans).
 
-\input{figures/fig-chaos-obs-arch}
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=0.42cm and 0.2cm,
+    font=\sffamily\scriptsize,
+    basebox/.style={draw, rounded corners=2pt, align=center, minimum height=0.62cm, inner sep=3pt},
+    widebox/.style={basebox, text width=7.5cm, minimum width=7.7cm},
+    chaos/.style={widebox, fill=red!10, draw=red!60!black, thick},
+    sut/.style={widebox, fill=blue!8, draw=blue!60!black},
+    otel/.style={widebox, fill=orange!12, draw=orange!70!black, thick},
+    store/.style={basebox, text width=2.28cm, minimum width=2.38cm, fill=teal!10, draw=teal!70!black},
+    rca/.style={widebox, fill=purple!10, draw=purple!70!black, thick},
+    arrow/.style={-{Stealth[scale=0.8]}, thick, draw=black!75}
+]
+    % Chaos Layer
+    \node[chaos] (chaos) {\textbf{Chaos Engineering Controller (Chaos Mesh v2.6.3 CRDs, $N=30$)}\\\texttt{NetworkChaos} ($2000\,\text{ms}$) $\;|\;$ \texttt{PodChaos} (\texttt{pod-kill}) $\;|\;$ \texttt{StressChaos} (\texttt{cpu-stress})};
 
-\subsection{The Cascading Span Bias in Monomodal Tracing (OMM Level 3)}
-A fundamental vulnerability of monomodal trace analysis (evaluated in Scenario~4a) during microservice chaos experiments is what we formalize as the \textbf{Cascading Span Bias}. In synchronous HTTP/gRPC call graphs, an ingress gateway (\texttt{frontend-proxy}) invokes an upstream orchestrator (\texttt{frontend} or \texttt{checkout}), which sequentially or concurrently invokes leaf microservices ($\mathcal{P}_{\text{target}}$). Because a parent span remains open until all synchronous child spans complete, its total inclusive duration $T_{\text{span}}(u)$ satisfies:
+    % SUT Layer
+    \node[sut, below=0.42cm of chaos] (sut) {\textbf{Kubernetes SUT: CNCF OpenTelemetry Astronomy Shop (\texttt{otel-demo})}\\\texttt{frontend-proxy} $\rightarrow$ \texttt{frontend} $\rightarrow$ \texttt{checkout} $\rightarrow$ $\mathcal{P}_{\text{target}} = \{\texttt{cart}, \texttt{currency}, \texttt{payment}, \texttt{shipping}\}$};
+
+    % Collector Layer
+    \node[otel, below=0.42cm of sut] (collector) {\textbf{Unified Telemetry Collection \& Routing Tier}\\OpenTelemetry Collector (OTLP gRPC/HTTP) + Kubelet \texttt{cgroups} / \texttt{kube-state-metrics} + Promtail};
+
+    % Storage Backends
+    \node[store, below=0.42cm of collector] (loki) {\textbf{Grafana Loki}\\LogQL Exception \& \texttt{SIGTERM} Streams};
+    \node[store, left=0.18cm of loki] (prom) {\textbf{Prometheus}\\PromQL \texttt{cgroup} CPU \& Pod Reset Deltas};
+    \node[store, right=0.18cm of loki] (tempo) {\textbf{Grafana Tempo}\\OTLP Distributed Trace Graphs};
+
+    % RCA Engine Layer
+    \node[rca, below=0.42cm of loki] (rca) {\textbf{PANOPTES Multimodal Correlated RCA Engine (Scenario 4b — Blind HTTP Polling)}\\(1) PromQL Saturation/Reset $\oplus$ (2) LogQL Signatures $\oplus$ (3) Tempo Self-Time ($T_{\text{self}} = T_{\text{span}} - \sum T_{\text{children}}$)};
+
+    % Arrows
+    \draw[arrow, red!70!black] (chaos) -- node[right, font=\sffamily\tiny] {Injects Fault at $T_0$} (sut);
+    \draw[arrow] (sut) -- node[right, font=\sffamily\tiny] {Emits Metrics, Logs, Traces} (collector);
+    \draw[arrow] (collector.south) -| (prom.north);
+    \draw[arrow] (collector.south) -- (loki.north);
+    \draw[arrow] (collector.south) -| (tempo.north);
+    \draw[arrow] (prom.south) |- ([yshift=0.14cm]rca.north) -- (rca.north);
+    \draw[arrow] (loki.south) -- (rca.north);
+    \draw[arrow] (tempo.south) |- ([yshift=0.14cm]rca.north) -- (rca.north);
+\end{tikzpicture}
+\caption{Closed-loop experimental architecture coupling Chaos Mesh fault injection with PANOPTES multimodal telemetry correlation.}
+\Description{Diagram showing the closed-loop architecture between Chaos Mesh, the Kubernetes OpenTelemetry Astronomy Shop SUT, OpenTelemetry Collector, Prometheus, Loki, Tempo, and the PANOPTES Multimodal RCA Engine.}
+\label{fig:chaos_obs_arch}
+\end{figure}
+
+\subsection{Naive Monomodal Trace Analysis and the Cascading Span Bias (Scenario 4a — OMM Level 3)}
+A widespread pitfall in initial observability deployments (OMM Level 3) is relying on \textbf{Naive Monomodal Trace Analysis} (evaluated in Scenario~4a), where automated scripts or operators query distributed tracing backends (e.g., Grafana Tempo or Jaeger) and rank spans by their total inclusive duration $T_{\text{span}}(u)$ or top-level HTTP error status codes. During microservice chaos experiments, this heuristic suffers from what we formalize as the \textbf{Cascading Span Bias}. In synchronous HTTP/gRPC call graphs, an ingress gateway (\texttt{frontend-proxy}) invokes an upstream orchestrator (\texttt{frontend} or \texttt{checkout}), which sequentially or concurrently invokes leaf microservices ($\mathcal{P}_{\text{target}}$). Because a parent span remains open until all synchronous child spans complete, its total inclusive duration $T_{\text{span}}(u)$ satisfies:
 \begin{equation}
     T_{\text{span}}(u) \ge \sum_{v \in \text{children}(u)} T_{\text{span}}(v)
 \end{equation}
-When a \texttt{NetworkChaos} delay ($\Delta d = 2000\,\text{ms}$) is injected into a leaf service $v^* \in \mathcal{P}_{\text{target}}$, the perturbation inflates not only $T_{\text{span}}(v^*)$ but also every ancestor span along the call path up to the ingress root. Consequently, any monomodal diagnostic heuristic that ranks spans by maximum total duration or top-level timeout errors inevitably misattributes the root cause to upstream ingress components (\texttt{frontend-proxy} or \texttt{frontend}). Furthermore, during non-HTTP faults (\texttt{cpu-stress} or \texttt{pod-kill}), background services experiencing routine garbage collection pauses appear as false-positive latency outliers when trace spans are not cross-validated against container metrics or logs.
+When a \texttt{NetworkChaos} delay ($\Delta d = 2000\,\text{ms}$) is injected into a leaf service $v^* \in \mathcal{P}_{\text{target}}$, the perturbation inflates not only $T_{\text{span}}(v^*)$ but also every ancestor span along the call path up to the ingress root. Consequently, any naive monomodal heuristic that ranks spans by maximum inclusive duration ($T_{\text{span}}$) or top-level timeout errors inevitably misattributes the root cause to upstream ingress components (\texttt{frontend-proxy} or \texttt{frontend}). Furthermore, during non-network perturbations (\texttt{cpu-stress} or \texttt{pod-kill}), background services experiencing routine garbage-collection pauses (e.g., JVM pauses in the \texttt{ad} service) appear as false-positive latency outliers when trace spans are inspected in isolation without cross-validating container metrics or logs.
 
-\subsection{Multimodal Correlation and Exclusive Self-Time Decomposition (OMM Level 4)}
-To eliminate the Cascading Span Bias and diagnose both process-visible and process-invisible chaos faults, the PANOPTES RCA engine (Scenario~4b) enforces two architectural principles strictly over observability HTTP APIs (without \texttt{kubectl} CLI access):
-\begin{enumerate}[leftmargin=1.2em, itemsep=2pt, topsep=3pt]
-    \item \textbf{Exclusive Span Self-Time Decomposition and L4/L7 Peer Attribution:} For every trace $G = (V, E)$ retrieved from Grafana Tempo within $[T_0 - 2\,\text{s},\allowbreak T_{\text{now}}]$, the engine computes the \textit{exclusive self-time} $T_{\text{self}}(u)$ of each span $u \in V$ by subtracting the union of child execution intervals:
+\subsection{Intra-Pillar Self-Time Decomposition and Cross-Pillar Multimodal Correlation (Scenario 4b — OMM Level 4)}
+To overcome both the Cascading Span Bias and single-pillar blindness across process-visible and process-invisible chaos faults, the PANOPTES RCA engine (Scenario~4b) combines two complementary mechanisms strictly over observability HTTP APIs (without \texttt{kubectl} CLI access). For construct transparency, we explicitly distinguish between the \textit{intra-pillar algorithmic refinement} applied within the distributed tracing graph and the \textit{cross-pillar multimodal correlation} across metrics and logs:
+\begin{enumerate}
+    \item \textbf{Intra-Pillar Trace Refinement — Exclusive Span Self-Time Decomposition and L4/L7 Peer Attribution:} For every trace $G = (V, E)$ retrieved from Grafana Tempo within $[T_0 - 2\,\text{s},\allowbreak T_{\text{now}}]$, the engine replaces inclusive duration ranking ($T_{\text{span}}$) with \textit{exclusive self-time} $T_{\text{self}}(u)$ for each span $u \in V$ by subtracting child execution intervals:
     \begin{equation}
         T_{\text{self}}(u) = T_{\text{span}}(u) - \sum_{v \in \text{children}(u)} T_{\text{span}}(v)
     \end{equation}
-    When egress network delay is injected via Linux \texttt{tc-netem} (\texttt{direction: to}), client-side RPC spans targeting a delayed downstream peer exhibit high exclusive self-time or transport timeouts; the engine resolves OTLP L4/L7 peer attributes (\texttt{rpc.\allowbreak service}, \texttt{net.\allowbreak peer.\allowbreak name}, \texttt{server.\allowbreak address}) to attribute the anomaly directly to the downstream leaf service rather than the upstream caller.
-    \item \textbf{Cross-Pillar Multimodal Verification:} In each $4\,\text{s}$ polling cycle, the engine evaluates three complementary diagnostic pathways: (i) \texttt{LOKI\_\allowbreak LOG\_\allowbreak SIGNATURE}, querying Grafana Loki via LogQL for instantaneous termination signals (\texttt{SIGTERM}, socket resets, panic stack traces) emitted prior to container destruction; (ii) \texttt{PROMETHEUS\_\allowbreak METRIC\_\allowbreak SATURATION}, querying Prometheus via PromQL for container \texttt{cgroup} CPU rate surges ($\Delta_{\text{CPU}}$ over pre-$T_0$ baselines) and \texttt{kube\_\allowbreak pod\_\allowbreak start\_\allowbreak time} / restart-counter deltas; and (iii) \texttt{TEMPO\_\allowbreak SELF\_\allowbreak TIME}, aggregating exclusive span self-time votes across post-$T_0$ traces.
+    When egress network delay is injected via Linux \texttt{tc-netem} (\texttt{direction: to}), client-side RPC spans targeting a delayed downstream peer exhibit high exclusive self-time or transport timeouts; the engine resolves OTLP L4/L7 peer attributes (\texttt{rpc.\allowbreak service}, \texttt{net.\allowbreak peer.\allowbreak name}, \texttt{server.\allowbreak address}) to attribute the anomaly directly to the downstream leaf service rather than the upstream caller. Note that this step operates purely on trace data from Grafana Tempo—meaning that for pure latency faults (\texttt{network-delay}), eliminating the Cascading Span Bias stems from topology-aware trace decomposition ($T_{\text{self}}$) rather than external pillars.
+    \item \textbf{Cross-Pillar Multimodal Verification (Metrics + Logs + Traces):} Because distributed traces alone cannot reliably distinguish compute throttling or abrupt container death from routine runtime pauses (such as JVM garbage collection), each $4\,\text{s}$ polling cycle integrates three orthogonal diagnostic pathways: (i) \texttt{LOKI\_\allowbreak LOG\_\allowbreak SIGNATURE}, querying Grafana Loki via LogQL for instantaneous termination signals (\texttt{SIGTERM}, socket resets, panic stack traces) emitted prior to container destruction; (ii) \texttt{PROMETHEUS\_\allowbreak METRIC\_\allowbreak SATURATION}, querying Prometheus via PromQL for container \texttt{cgroup} CPU rate surges ($\Delta_{\text{CPU}}$ over pre-$T_0$ baselines) and \texttt{kube\_\allowbreak pod\_\allowbreak start\_\allowbreak time} / restart-counter deltas; and (iii) \texttt{TEMPO\_\allowbreak SELF\_\allowbreak TIME}, aggregating exclusive span self-time votes across post-$T_0$ traces.
 \end{enumerate}
