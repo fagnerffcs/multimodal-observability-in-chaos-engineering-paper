@@ -1,0 +1,17 @@
+\begin{table}[!htbp]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.15}
+\caption{2$\times$2 Factorial Experimental Design Matrix}
+\label{tab:factorial_scenarios}
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{1.85cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{System State} & \textbf{Vanilla K8s (OMM L2)} & \textbf{Observability Stack (OMM L3 / L4)} \\
+\midrule
+\textbf{Steady-State} (No Chaos, $N=30$, $\Delta t=16\,\text{s}$) & \textbf{Scenario 1 (Control Baseline):} Measures baseline workload CPU/RAM ($R_{\text{workload}}$) without telemetry agents. & \textbf{Scenario 2 (Overhead — RQ03):} Measures net footprint of OTel Collector, Prometheus, Loki, and Tempo ($R_{\text{PANOPTES}}$) against $\theta = 15\%$. \\
+\midrule
+\textbf{Chaos State} ($N=30$ paired trials, \texttt{SEED=42}) & \textbf{Scenario 3 (Native CLI RCA):} Automated RCA via \texttt{kubectl get/\allowbreak logs/\allowbreak top} (+ replicated \textbf{S3-Strat}). & \textbf{Scenario 4a (OMM L3 — Monomodal Trace RCA)} vs.\ \textbf{Scenario 4b (OMM L4 — PANOPTES Multimodal RCA)} via HTTP APIs (RQ01, RQ02). \\
+\bottomrule
+\end{tabularx}
+\end{table}

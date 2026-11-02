@@ -1,0 +1,56 @@
+\section{Experimental Methodology}
+\label{sec:methodology}
+
+To evaluate the interplay between chaos engineering fault classes, observability maturity levels, and instrumentation overhead with high internal and conclusion validity, we designed a controlled experiment adhering to the guidelines of Wohlin et al. \cite{wohlin_2012} and structured via the Goal/Question/Metric (GQM) framework \cite{basili_1994}.
+
+\subsection{Goal, Research Questions, and Hypotheses}
+Following the GQM template \cite{basili_1994}, our study goal is defined as: \textbf{Analyze} cloud-native observability architectures across distinct capability levels under Chaos Engineering campaigns; \textbf{for the purpose of} experimental evaluation and comparison; \textbf{with respect to} root-cause diagnostic efficiency ($MTTDiag$), diagnostic localization accuracy ($Acc$), and steady-state resource overhead ($\Delta_{\text{CPU}}, \Delta_{\text{RAM}}$); \textbf{from the point of view of} Site Reliability Engineers (SREs) and cloud-native software architects; \textbf{in the context of} a Kubernetes cluster executing a polyglot microservice benchmark subjected to network, pod, and compute perturbations.
+
+From this goal and the three Research Questions introduced in Section~\ref{sec:introduction}, we formulate three pairs of null ($H_0$) and alternative ($H_1$) hypotheses:
+
+\begin{itemize}[leftmargin=1.1em, itemsep=2pt, topsep=3pt]
+    \item \textbf{Diagnostic Efficiency Hypothesis (Addressing RQ01):}
+    \begin{itemize}[leftmargin=1.1em, itemsep=1pt, topsep=1pt]
+        \item $H_{0,1}$: Multimodal correlated observability (PANOPTES) does not significantly reduce root-cause diagnostic latency compared to native Kubernetes CLI inspection ($\text{Median}(\mathit{MTTDiag}_{\text{Multi}}) \allowbreak\ge\allowbreak \text{Median}(\mathit{MTTDiag}_{\text{Vanilla}})$).
+        \item $H_{1,1}$: Multimodal correlated observability yields a statistically significant reduction in root-cause diagnostic latency ($\text{Median}(\mathit{MTTDiag}_{\text{Multi}}) \allowbreak<\allowbreak \text{Median}(\mathit{MTTDiag}_{\text{Vanilla}})$) and accelerates time-to-diagnosis survival convergence.
+    \end{itemize}
+    \item \textbf{Diagnostic Accuracy Hypothesis (Addressing RQ02):}
+    \begin{itemize}[leftmargin=1.1em, itemsep=1pt, topsep=1pt]
+        \item $H_{0,2}$: Root-cause localization accuracy under chaos injection does not significantly differ across native CLI inspection ($Acc_{\text{Vanilla}}$), monomodal distributed tracing ($Acc_{\text{Mono}}$), and multimodal correlation ($Acc_{\text{Multi}}$).
+        \item $H_{1,2}$: Multimodal correlation achieves significantly higher root-cause diagnostic accuracy than both native CLI inspection ($Acc_{\text{Multi}} \allowbreak>\allowbreak Acc_{\text{Vanilla}}$) and monomodal distributed tracing ($Acc_{\text{Multi}} \allowbreak>\allowbreak Acc_{\text{Mono}}$), overcoming upstream cascading span bias and process-invisible fault blindness.
+    \end{itemize}
+    \item \textbf{Bounded Instrumentation Overhead Hypothesis (Addressing RQ03):}
+    \begin{itemize}[leftmargin=1.1em, itemsep=1pt, topsep=1pt]
+        \item $H_{0,3}$: The net steady-state CPU overhead imposed by the multimodal observability stack exceeds the acceptable operational tolerance envelope ($\Delta_{\text{CPU}} \allowbreak\ge\allowbreak \theta$, where $\theta = 0.15 \cdot R_{\text{workload}}^{\text{CPU}}$).
+        \item $H_{1,3}$: The net steady-state CPU overhead remains statistically bounded below the $15\%$ operational tolerance threshold ($\Delta_{\text{CPU}} \allowbreak<\allowbreak 0.15 \cdot R_{\text{workload}}^{\text{CPU}}$).
+    \end{itemize}
+\end{itemize}
+
+\input{tables/tbl-factorial-scenarios}
+
+\subsection{Experimental Design and Independent Variables}
+We employ a \textbf{$2\times2$ Factorial Design} crossing two primary factors: \textbf{Architecture Type} (\textit{Vanilla Kubernetes} vs. \textit{PANOPTES Observability Architecture}) and \textbf{System Operational State} (\textit{Steady-State Baseline} vs. \textit{Chaos Fault Injection}), yielding the four scenarios summarized in Table~\ref{tab:factorial_scenarios}. To isolate the specific architectural contribution of cross-pillar correlation against monomodal observability during chaos injection, Scenario~4 is subdivided into \textbf{Scenario~4a} (OMM Level 3 — Monomodal Distributed Tracing RCA) and \textbf{Scenario~4b} (OMM Level 4 — PANOPTES Multimodal Correlated RCA), while Scenario~3 is also executed with an independent replication campaign (\textbf{Scenario~3-Stratified}) to verify baseline stability.
+
+During the Chaos State campaigns (Scenarios~3, 3-Stratified, 4a, and 4b), we manipulate two stratified sub-factors across $N=30$ paired trials generated with a deterministic random seed (\texttt{RANDOM\_SEED = 42}):
+\begin{enumerate}[leftmargin=1.2em, itemsep=2pt, topsep=3pt]
+    \item \textbf{Chaos Fault Class (3 Strata, mirroring the $97.42\%$ empirical distribution in \cite{owotogbe2026chaos}):} Orchestrated declaratively via \textbf{Chaos Mesh v2.6.3} CRDs:
+    \begin{itemize}[leftmargin=1.1em, itemsep=1pt, topsep=1pt]
+        \item \textit{Network Degradation (\texttt{NetworkChaos} — \texttt{network-delay}, $n=10$):} Injects $2000\,\text{ms}$ kernel \texttt{tc-netem} egress latency ($\pm 100\,\text{ms}$ jitter, \texttt{direction: to}, duration $180\,\text{s}$) into the target pod's network namespace, inducing cascading upstream RPC timeouts.
+        \item \textit{Pod Termination (\texttt{PodChaos} — \texttt{pod-kill}, $n=9\text{--}10$):} Forces immediate container termination (\texttt{action: pod-kill}), testing forensic log preservation and restart-delta attribution across ephemeral pod replacement.
+        \item \textit{Compute Saturation (\texttt{StressChaos} — \texttt{cpu-stress}, $n=10\text{--}11$):} Spawns 2 \texttt{stress-ng} workers at $100\%$ load inside the target container's Linux \texttt{cgroup} for $180\,\text{s}$, simulating noisy-neighbor CPU throttling without triggering process crashes.
+    \end{itemize}
+    \item \textbf{Target Microservice Locus (4 Strata):} Perturbations are injected into the critical e-commerce checkout dependency pool $\mathcal{P}_{\text{target}} = \{\texttt{cart},\allowbreak \texttt{currency},\allowbreak \texttt{payment},\allowbreak \texttt{shipping}\}$. To prevent collateral perturbation of backing caches sharing label prefixes (e.g., isolating \texttt{cart} from \texttt{valkey-cart}), the orchestrator resolves the active pod identifier and binds the Chaos Mesh CRD via explicit pod-instance selection (\texttt{spec.\allowbreak selector.\allowbreak pods}).
+\end{enumerate}
+
+\subsection{Target System Under Test and Infrastructure}
+The experimental testbed is deployed on a multi-node Kubernetes cluster (Rancher K3s v1.34.5 / K3d) running on isolated Linux containers with strict per-node \texttt{cgroup} hardware parity ($2.0\,\text{vCPUs}$ and $4096\,\text{MiB}$ RAM per worker node, $12\,\text{GiB}$ total cluster capacity). As our System Under Test (SUT), we deploy the \textbf{CNCF OpenTelemetry Astronomy Shop (\texttt{otel-demo} v3.1.0)}, a canonical polyglot microservice benchmark written in Go, Python, .NET, Java, Rust, C++, and TypeScript/Node.js communicating via HTTP/REST, gRPC, and Apache Kafka. Steady-state synthetic user traffic is generated continuously by a Locust-based \texttt{loadgenerator} pod. To prevent host swap thrashing (\texttt{kswapd0}) on $4\,\text{GiB}$ worker nodes while preserving the complete e-commerce transaction graph (including \texttt{frontend-proxy}, \texttt{frontend}, \texttt{checkout}, \texttt{product-catalog}, \texttt{kafka}, \texttt{valkey-cart}, and $\mathcal{P}_{\text{target}}$), eight auxiliary non-transactional demo pods (e.g., in-cluster OpenSearch and LLM chatbots) are scaled to zero replicas during testbed commissioning.
+
+\subsection{Dependent Variables and Statistical Protocol}
+To eliminate human operator variance and confirmation bias \cite{wohlin_2012, sjoberg_2007}, fault diagnosis in Scenarios~3, 4a, and 4b is executed autonomously by deterministic Python RCA agents operating at identical polling cadences ($3\,\text{s}$ initial propagation wait, $4\,\text{s}$ polling step) and completely blind to the injected ground-truth locus. Each trial is preceded by CRD cleanup, pod readiness verification, and a $20\,\text{s}$ stabilization cooldown. We measure four primary dependent variables:
+\begin{enumerate}[leftmargin=1.2em, itemsep=2pt, topsep=3pt]
+    \item \textbf{Mean Time to Diagnose ($MTTDiag$, in seconds):} Wall-clock latency $MTTDiag = T_{\text{diag}} - T_0$ between authoritative Kubernetes API creation of the Chaos Mesh CRD ($T_0$) and algorithmic root-cause convergence ($T_{\text{diag}}$). Trials failing to converge within the operational ceiling $T_{\text{max}} = 300\,\text{s}$ are right-censored at $300.00\,\text{s}$.
+    \item \textbf{Diagnostic Accuracy ($Acc \in \{0, 1\}$):} Binary indicator equal to $1$ if and only if the diagnosed microservice matches the ground-truth injected locus within $300\,\text{s}$, and $0$ otherwise (recording whether failure stemmed from misattribution or right-censored timeout).
+    \item \textbf{Steady-State CPU and Memory Overhead ($\Delta_{\text{CPU}}$ in mCPU, $\Delta_{\text{RAM}}$ in MiB):} Sampled across $N=30$ independent steady-state observations spaced by $\Delta t = 16\,\text{s}$ ($480\,\text{s}$ window), strictly exceeding the $15\,\text{s}$ K3s \texttt{metrics-server} scraping window to prevent step-function pseudoreplication \cite{hurlbert_1984}.
+\end{enumerate}
+
+\textbf{Statistical Inference:} Normality is evaluated via the \textbf{Shapiro-Wilk test} ($\alpha = 0.05$). For $MTTDiag$ ($H_{1,1}$), we apply the one-tailed non-parametric \textbf{Mann-Whitney $U$ test}, the paired \textbf{Wilcoxon Signed-Rank test} on matched trials, the \textbf{Vargha-Delaney $\hat{A}_{12}$} and \textbf{Cliff's Delta ($\delta$)} effect sizes, and \textbf{Kaplan-Meier survival analysis} with the \textbf{Log-Rank ($\chi^2$) test}. For binary accuracy $Acc$ ($H_{1,2}$), we apply \textbf{Fisher's Exact Test} ($2\times2$ contingency tables with Odds Ratios) and \textbf{McNemar's Paired Test}. For bounded resource overhead ($H_{1,3}$), we apply a one-tailed \textbf{One-Sample Wilcoxon / $t$-test} against $\theta = 15\%$.

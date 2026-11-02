@@ -1,0 +1,130 @@
+\documentclass[sigconf, balance=false]{acmart}
+
+\setcopyright{acmlicensed}
+\copyrightyear{2026}
+\acmYear{2026}
+\acmDOI{XXXXXXX.XXXXXXX}
+
+\acmConference[ACM Conf '26]{Make sure to enter the correct conference title from your rights confirmation email}{2026}{Location, Country}
+\acmISBN{978-1-4503-XXXX-X/2026/XX}
+
+\AtBeginDocument{%
+  \providecommand\BibTeX{{%
+    Bib\TeX}}}
+
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds, calc}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{stfloats}
+\usepackage{placeins}
+\usepackage{enumitem}
+\usepackage{xurl}
+
+% Relax line-breaking penalties in narrow two-column layout to prevent margin overflows
+\emergencystretch=1.5em
+\sloppy
+
+% Tune float placement parameters so figures and tables stay close to their text
+\renewcommand{\topfraction}{0.95}
+\renewcommand{\bottomfraction}{0.95}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.85}
+\renewcommand{\dbltopfraction}{0.95}
+\renewcommand{\dblfloatpagefraction}{0.85}
+\setcounter{topnumber}{5}
+\setcounter{bottomnumber}{5}
+\setcounter{totalnumber}{10}
+\setcounter{dbltopnumber}{5}
+
+\begin{document}
+
+\title[Multimodal Observability in Chaos Engineering]{Multimodal Observability in Chaos Engineering: Evaluating Root-Cause Diagnosis and Overhead in Microservices}
+
+\author{Fagner Silva}
+\authornote{Both authors contributed equally to this research.}
+\affiliation{%
+  \institution{Centro de Informática, UFPE}
+  \city{Recife}
+  \state{Pernambuco}
+  \country{Brazil}
+}
+\email{ffcs@cin.ufpe.br}
+\orcid{0000-0000-0000-0000}
+
+\author{Jackson Raniel}
+\affiliation{%
+  \institution{Universidade de Pernambuco - Campus Caruaru}
+  \city{Caruaru}
+  \state{Pernambuco}
+  \country{Brazil}
+}
+\email{jackson.florencio@upe.br}
+
+\author{Vinícius Cardoso Garcia}
+\authornotemark[1]
+\affiliation{%
+  \institution{Centro de Informática, UFPE}
+  \city{Recife}
+  \state{Pernambuco}
+  \country{Brazil}
+}
+\email{vcg@cin.ufpe.br}
+
+\renewcommand{\shortauthors}{Silva et al.}
+
+\begin{abstract}
+Chaos engineering has emerged as an essential empirical discipline for uncovering latent vulnerabilities in cloud-native microservices orchestrated by Kubernetes. However, injecting controlled perturbations without mature, cross-layer telemetry risks inducing unobservable cascading failures or misattributing root causes. While recent studies propose coupling fault injection with observability toolchains, the literature lacks controlled experimental evaluations that decouple symptom detection from root-cause diagnosis across distinct observability maturity levels and instrumentation overheads. Grounded in experimental software engineering guidelines, this paper presents a controlled $2\times2$ factorial experiment evaluating automated root-cause analysis (RCA) and steady-state instrumentation overhead on a polyglot microservice benchmark (CNCF OpenTelemetry Astronomy Shop) subjected to 30 paired, stratified Chaos Mesh campaigns spanning network degradation, pod termination, and CPU saturation. We compare three diagnostic regimes: native Kubernetes CLI inspection (OMM Level 2), monomodal distributed tracing (OMM Level 3), and correlated multimodal observability combining metrics, logs, and exclusive span self-time decomposition (OMM Level 4). Our empirical findings reveal that monomodal distributed tracing suffers from a critical \textit{Cascading Span Bias}, resulting in $0.00\%$ root-cause accuracy ($30/30$ upstream misattributions), whereas native CLI inspection resolves only $20.00\%$ ($6/30$) of faults due to blindness toward process-invisible resource and network degradation. Conversely, multimodal correlation achieves $83.33\%$ diagnostic accuracy ($25/30$, Fisher's exact $p = 7.74 \times 10^{-7}$, McNemar's $p = 7.83 \times 10^{-5}$) and reduces median diagnostic latency ($MTTDiag$) by $94.24\%$ from $300.00\,\text{s}$ to $17.27\,\text{s}$ (Wilcoxon $p = 3.06 \times 10^{-5}$, Vargha-Delaney $\hat{A}_{12} = 0.817$), while maintaining steady-state CPU instrumentation overhead within $9.51\% \pm 2.14\%$ ($p = 6.52 \times 10^{-9}$).
+\end{abstract}
+
+\begin{CCSXML}
+<ccs2012>
+   <concept>
+       <concept_id>10011007.10011074.10011075</concept_id>
+       <concept_desc>Software and its engineering~Software architectures</concept_desc>
+       <concept_significance>500</concept_significance>
+   </concept>
+   <concept>
+       <concept_id>10011007.10011074.10011099.10011102.10011103</concept_id>
+       <concept_desc>Software and its engineering~Software testing and debugging</concept_desc>
+       <concept_significance>500</concept_significance>
+   </concept>
+   <concept>
+       <concept_id>10010520.10010521.10010537.10003100</concept_id>
+       <concept_desc>Computer systems organization~Cloud computing</concept_desc>
+       <concept_significance>500</concept_significance>
+   </concept>
+</ccs2012>
+\end{CCSXML}
+
+\ccsdesc[500]{Software and its engineering~Software architectures}
+\ccsdesc[500]{Software and its engineering~Software testing and debugging}
+\ccsdesc[500]{Computer systems organization~Cloud computing}
+
+\keywords{Chaos Engineering, Observability, Cloud-Native Microservices, Kubernetes, Root-Cause Analysis, Instrumentation Overhead, Experimental Software Engineering}
+
+\frenchspacing
+\maketitle
+
+\input{sections/01.introduction}
+
+\input{sections/02.background_related_work}
+
+\input{sections/03.experimental_methodology}
+
+\input{sections/04.architecture_instrumentation}
+
+\input{sections/05.empirical_results}
+
+\input{sections/06.discussion_threats}
+
+\input{sections/07.conclusion}
+
+\FloatBarrier
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}
+\endinput

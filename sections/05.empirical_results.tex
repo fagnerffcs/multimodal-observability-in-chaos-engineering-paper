@@ -1,0 +1,55 @@
+\section{Empirical Results}
+\label{sec:results}
+
+This section reports the empirical results obtained across our experimental campaigns, structured around our three Research Questions (RQ01--RQ03). Table~\ref{tab:global_diagnostic_results} summarizes the global diagnostic performance across Scenario~3 (Vanilla CLI Baseline), Scenario~3-Stratified (Replicated Vanilla CLI), Scenario~4a (Monomodal Trace RCA), and Scenario~4b (PANOPTES Multimodal RCA), while Table~\ref{tab:stratified_fault_results} provides the stratified breakdown by injected fault class and target microservice.
+
+\input{tables/tbl-global-diagnostic-results}
+
+\subsection{RQ01: Diagnostic Efficiency and Survival Analysis ($MTTDiag$)}
+Shapiro-Wilk tests confirmed that $MTTDiag$ distributions strongly violate normality in Scenario~3 ($W = 0.500$, $p = 5.15 \times 10^{-9}$), Scenario~4b ($W = 0.496$, $p = 4.71 \times 10^{-9}$), and their paired trial differences ($W = 0.625$, $p = 2.37 \times 10^{-7}$) due to right-censoring at $300\,\text{s}$ when native CLI inspection fails to resolve faults.
+
+As shown in Table~\ref{tab:global_diagnostic_results}, the PANOPTES multimodal architecture (Scenario~4b) reduced median $MTTDiag$ from $300.00\,\text{s}$ ($\text{IQR} = 0.00\,\text{s}$) in Scenario~3 to $\mathbf{17.27\,\text{s}}$ ($\text{IQR} = 17.08\,\text{s}$)—a $\mathbf{94.24\%}$ reduction in median diagnostic latency (and a $77.51\%$ reduction in mean $MTTDiag$, from $242.42\,\text{s}$ to $54.52\,\text{s}$). Non-parametric hypothesis testing confirms that this reduction is highly statistically significant:
+\begin{itemize}[leftmargin=1.2em, itemsep=2pt, topsep=3pt]
+    \item \textbf{Mann-Whitney $U$ and Paired Wilcoxon Tests:} The one-tailed independent Mann-Whitney $U$ test comparing Scenario~4b against Scenario~3 yielded $U = 165.0$, $\mathbf{p = 4.55 \times 10^{-6}}$, while the paired Wilcoxon Signed-Rank test across the $N=30$ matched trials yielded $W = 27.0$, $\mathbf{p = 3.06 \times 10^{-5}}$ (and $U = 186.0$, $p = 2.39 \times 10^{-5}$; paired Wilcoxon $W = 39.0$, $p = 1.66 \times 10^{-4}$ against Scenario~3-Stratified).
+    \item \textbf{Non-Parametric Effect Size:} Globally across all $30$ trials, PANOPTES achieved a Vargha-Delaney stochastic superiority of $\mathbf{\hat{A}_{12} = 0.8167}$ ($81.67\%$ probability of faster root-cause convergence) and Cliff's Delta $\mathbf{\delta = -0.6333}$, substantially exceeding the canonical threshold for a \textbf{Large Effect Size} ($\hat{A}_{12} \ge 0.71$, $|\delta| \ge 0.474$). Stratified by fault class (Table~\ref{tab:stratified_fault_results}), the effect size reached the theoretical maximum on \texttt{cpu-stress} ($\hat{A}_{12} = 1.000$, $\delta = -1.000$) and was similarly large on \texttt{pod-kill} ($\hat{A}_{12} = 0.852$, $\delta = -0.704$).
+    \item \textbf{Kaplan-Meier Survival Analysis:} Treating verified root-cause localization ($Acc=1$) as the terminal event and right-censored timeouts or misattributions as censored observations (Fig.~\ref{fig:kaplan_meier}), a formal Log-Rank test confirmed a highly significant acceleration in diagnostic survival convergence between Scenario~4b and Scenario~3 ($\mathbf{\chi^2 = 23.36}$, $\mathbf{p = 1.34 \times 10^{-6}}$) as well as Scenario~3-Stratified ($\mathbf{\chi^2 = 20.96}$, $\mathbf{p = 4.69 \times 10^{-6}}$). Thus, null hypothesis $H_{0,1}$ is decisively rejected in favor of $H_{1,1}$.
+\end{itemize}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.96\columnwidth]{figures/kaplan_meier_survival_curve.png}
+\caption{Kaplan-Meier survival curves comparing the probability of an injected fault remaining undiagnosed ($P(T > t)$) across the $300\,\text{s}$ operational window.}
+\Description{Kaplan-Meier survival curve plot showing Scenario 4b converging rapidly within 36 seconds compared to Scenario 3 and Scenario 3-Stratified.}
+\label{fig:kaplan_meier}
+\end{figure}
+
+\input{tables/tbl-stratified-fault-results}
+
+\subsection{RQ02: Diagnostic Accuracy and Mitigation of Cascading Span Bias ($Acc$)}
+Comparing Scenario~3, Scenario~4a, and Scenario~4b in Tables~\ref{tab:global_diagnostic_results} and~\ref{tab:stratified_fault_results} (and Fig.~\ref{fig:accuracy_comparison}) reveals two major empirical findings regarding observability maturity under chaos engineering:
+
+\textbf{1. Empirical Verification of the Cascading Span Bias (Scenario~4a — $0/30 = 0.00\%$ Accuracy):} Although monomodal trace analysis (Scenario~4a) converged rapidly without timeouts (median $MTTDiag = 18.66\,\text{s}$), it achieved $\mathbf{0.00\%}$ root-cause accuracy, misattributing all $30$ trials to upstream callers or background services: \texttt{ad} ($11$ trials), \texttt{frontend-proxy} ($9$ trials), \texttt{frontend-web} ($6$ trials), \texttt{recommendation} ($3$ trials), and \texttt{frontend} ($1$ trial). During \texttt{network-delay} injections, parent spans at the ingress layer (\texttt{frontend-proxy} and \texttt{frontend-web}) absorbed the $2000\,\text{ms}$ downstream delay of leaf services, causing total-duration ranking to systematically blame the ingress gateway. During \texttt{cpu-stress} and \texttt{pod-kill} trials, routine JVM garbage-collection pauses in the \texttt{ad} service acted as false-positive attractors in the absence of container metric and log cross-validation.
+
+\textbf{2. Multimodal Superiority Across Process-Visible and Process-Invisible Faults (Scenario~4b — $25/30 = 83.33\%$ Accuracy):} While native CLI inspection resolved only $20.00\%$ ($6/30$ in S3) to $23.33\%$ ($7/30$ in S3-Strat)—failing completely ($0/11$) on process-invisible \texttt{cpu-stress} due to $15\,\text{s}$ \texttt{metrics-server} lag and missing $6/9$ \texttt{pod-kill} trials when ephemeral container logs vanished upon pod destruction—PANOPTES (Scenario~4b) achieved $\mathbf{83.33\%}$ global accuracy ($25/30$):
+\begin{itemize}[leftmargin=1.2em, itemsep=2pt, topsep=3pt]
+    \item \textit{Compute Saturation (\texttt{cpu-stress} — $\mathbf{11/11 = 100.0\%}$, median $17.26\,\text{s}$):} Isolated with $100\%$ precision via PromQL \texttt{cgroup} CPU rate surge detection ($\Delta_{\text{CPU}} \in [+166.7,\allowbreak +1457.8]\,\text{mCPU}$).
+    \item \textit{Pod Termination (\texttt{pod-kill} — $\mathbf{9/9 = 100.0\%}$, median $3.16\,\text{s}$):} Seven trials converged in $3.04\text{--}7.44\,\text{s}$ via Loki LogQL capture of pre-destruction \texttt{SIGTERM} / socket shutdown events, while two silent-exit trials on \texttt{payment} were caught in $11.70\text{--}11.77\,\text{s}$ via Prometheus \texttt{kube\_\allowbreak pod\_\allowbreak start\_\allowbreak time} reset correlation.
+    \item \textit{Network Degradation (\texttt{network-delay} — $\mathbf{5/10 = 50.0\%}$, median $37.70\,\text{s}$):} Exclusive span self-time decomposition ($T_{\text{self}}$) and L4/L7 peer attribution in Tempo achieved $100\%$ accuracy on high-traffic services (\texttt{cart}: $3/3$ with $T_{\text{self}} \approx 1981\text{--}2035\,\text{ms}$; \texttt{currency}: $2/2$ with $T_{\text{self}} \approx 2075\text{--}2138\,\text{ms}$), completely eliminating upstream ingress misattribution. The $4$ right-censored trials occurred on lower-frequency checkout paths (\texttt{payment} and \texttt{shipping}) when synthetic Locust traffic generated insufficient post-$T_0$ trace samples within the $180\,\text{s}$ window.
+\end{itemize}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.96\columnwidth]{figures/final_accuracy_comparison.png}
+\caption{Comparative root-cause diagnostic accuracy ($Acc$) across Scenario 3, Scenario 3-Stratified, Scenario 4a (Monomodal Trace), and Scenario 4b (PANOPTES Multimodal) over $N=30$ paired trials.}
+\Description{Bar chart comparing root-cause accuracy across Scenarios 3, 3-Stratified, 4a, and 4b.}
+\label{fig:accuracy_comparison}
+\end{figure}
+
+Contingency inference confirms Hypothesis $H_{1,2}$ with extreme statistical significance: \textbf{Fisher's Exact Test} comparing Scenario~4b ($25/30$) against Scenario~3 ($6/30$) yields Odds Ratio $= 20.00$, $\mathbf{p = 7.74 \times 10^{-7}}$ (and $p = 3.55 \times 10^{-6}$ vs.\ S3-Strat; $p = 8.87 \times 10^{-12}$ vs.\ S4a). \textbf{McNemar's Paired Test} across matched pairs ($b = 22$ trials won by PANOPTES vs.\ $c = 3$ won by Vanilla CLI) yields exact binomial $\mathbf{p = 7.83 \times 10^{-5}}$, decisively rejecting $H_{0,2}$.
+
+\input{tables/tbl-overhead-results}
+
+\subsection{RQ03: Steady-State Instrumentation Overhead ($\Delta_{\text{CPU}}, \Delta_{\text{RAM}}$)}
+Table~\ref{tab:overhead_results} presents the steady-state resource consumption profiled across Scenario~1 and Scenario~2 over $N=30$ anti-pseudoreplicated observations ($\Delta t = 16\,\text{s}$). In Scenario~2, the dedicated PANOPTES observability control plane ($R_{\text{obs}}$, comprising the OpenTelemetry Collector, Prometheus, Loki, Tempo, and Grafana) consumed a mean of $189.47 \pm 43.51\,\text{mCPU}$ (median $173.00\,\text{mCPU}$) and $3{,}235.73 \pm 140.52\,\text{MiB}$ of resident memory ($26.33\%$ of the $12\,\text{GiB}$ cluster capacity), while active OTLP SDK instrumentation increased workload CPU utilization from $749.90\,\text{mCPU}$ to $1{,}994.43\,\text{mCPU}$ (\textit{observer effect} under continuous trace generation).
+
+Evaluating the proportional CPU footprint of the observability backend relative to the instrumented workload ($R_{\text{obs}}^{\text{CPU}} / R_{\text{work}}^{\text{CPU}}$) yields a mean overhead of $\mathbf{9.51\% \pm 2.14\%}$ (median $\mathbf{8.83\%}$). A one-tailed one-sample test against the $\theta = 15\%$ operational ceiling confirms that CPU overhead remains statistically bounded well below $15\%$ ($\mathbf{p = 6.52 \times 10^{-9}}$), rejecting $H_{0,3}$ in favor of $H_{1,3}$.

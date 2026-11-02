@@ -1,0 +1,45 @@
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=0.40cm and 0.18cm,
+    font=\sffamily\scriptsize,
+    basebox/.style={draw, rounded corners=2pt, align=center, minimum height=0.60cm, inner sep=2.5pt},
+    widebox/.style={basebox, text width=7.5cm, minimum width=7.7cm},
+    chaosbox/.style={widebox, fill=red!10, draw=red!60!black, thick},
+    sutbox/.style={widebox, fill=blue!8, draw=blue!60!black},
+    otelbox/.style={widebox, fill=orange!12, draw=orange!70!black, thick},
+    storebox/.style={basebox, text width=2.26cm, minimum width=2.36cm, fill=teal!10, draw=teal!70!black},
+    rcabox/.style={widebox, fill=purple!10, draw=purple!70!black, thick},
+    arrow/.style={-{Stealth[scale=0.8]}, thick, draw=black!75}
+]
+    % Chaos Layer
+    \node[chaosbox] (chaos) {\textbf{Chaos Engineering Controller (Chaos Mesh v2.6.3 CRDs, $N=30$)}\\\texttt{NetworkChaos} ($2000\,\text{ms}$) $\;|\;$ \texttt{PodChaos} (\texttt{pod-kill}) $\;|\;$ \texttt{StressChaos} (\texttt{cpu-stress})};
+
+    % SUT Layer
+    \node[sutbox, below=0.40cm of chaos] (sut) {\textbf{Kubernetes SUT: CNCF OpenTelemetry Astronomy Shop (\texttt{otel-demo})}\\\texttt{frontend-proxy} $\rightarrow$ \texttt{frontend} $\rightarrow$ \texttt{checkout} $\rightarrow$ $\mathcal{P}_{\text{target}} = \{\texttt{cart}, \texttt{currency}, \texttt{payment}, \texttt{shipping}\}$};
+
+    % Collector Layer
+    \node[otelbox, below=0.40cm of sut] (collector) {\textbf{Unified Telemetry Collection \& Routing Tier}\\OpenTelemetry Collector (OTLP gRPC/HTTP) + Kubelet \texttt{cgroups} / \texttt{kube-state-metrics} + Promtail};
+
+    % Storage Backends
+    \node[storebox, below=0.40cm of collector] (loki) {\textbf{Grafana Loki}\\LogQL Exception \& \texttt{SIGTERM} Streams};
+    \node[storebox, left=0.18cm of loki] (prom) {\textbf{Prometheus}\\PromQL \texttt{cgroup} CPU \& Pod Reset Deltas};
+    \node[storebox, right=0.18cm of loki] (tempo) {\textbf{Grafana Tempo}\\OTLP Distributed Trace Graphs};
+
+    % RCA Engine Layer
+    \node[rcabox, below=0.40cm of loki] (rca) {\textbf{PANOPTES Multimodal Correlated RCA Engine (Scenario 4b — Blind HTTP Polling)}\\(1) PromQL Saturation/Reset $\oplus$ (2) LogQL Signatures $\oplus$ (3) Tempo Self-Time ($T_{\text{self}} = T_{\text{span}} - \sum T_{\text{children}}$)};
+
+    % Arrows
+    \draw[arrow, red!70!black] (chaos) -- node[right, font=\sffamily\tiny] {Injects Fault at $T_0$} (sut);
+    \draw[arrow] (sut) -- node[right, font=\sffamily\tiny] {Emits Metrics, Logs, Traces} (collector);
+    \draw[arrow] (collector.south) -| (prom.north);
+    \draw[arrow] (collector.south) -- (loki.north);
+    \draw[arrow] (collector.south) -| (tempo.north);
+    \draw[arrow] (prom.south) |- ([yshift=0.14cm]rca.north) -- (rca.north);
+    \draw[arrow] (loki.south) -- (rca.north);
+    \draw[arrow] (tempo.south) |- ([yshift=0.14cm]rca.north) -- (rca.north);
+\end{tikzpicture}
+\caption{Closed-loop experimental architecture coupling Chaos Mesh fault injection with PANOPTES multimodal telemetry correlation.}
+\Description{Diagram showing the closed-loop architecture between Chaos Mesh, the Kubernetes OpenTelemetry Astronomy Shop SUT, OpenTelemetry Collector, Prometheus, Loki, Tempo, and the PANOPTES Multimodal RCA Engine.}
+\label{fig:chaos_obs_arch}
+\end{figure}
