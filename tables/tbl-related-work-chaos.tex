@@ -9,14 +9,14 @@
 \toprule
 \textbf{Study (Year)} & \textbf{Research Type} & \textbf{Target Topology / SUT} & \textbf{Chaos Tooling} & \textbf{Observability \& Diagnostic Mechanism} & \textbf{Separates $MTTDiag$?} & \textbf{Multimodal vs.\ Mono?} & \textbf{Overhead \& Stat.\ Tests?} \\
 \midrule
-Al-Said Ahmad et al.\~\cite{alsaidahmad2024exploring} (2024) & Empirical ($760$ runs) & AWS Lambda \& PrestaShop & Lambda Delay / Charles Proxy & AWS CloudWatch \& X-Ray (Response time, error rate) & No & No & Partial (Mean/SD) \\
-Wang et al.\~\cite{wang2024cloud} (2024) & Experimental (RA-KAG) & Sock-Shop on K8s & ChaosBlade ($9$ fault modes) & Prometheus traffic weights + K8s Architecture Graph & No & No & Box-plots ($10$ runs) \\
-Verma et al.\~\cite{verma2024chaos} (2024) & Tool / Demo (Kraken) & Robot-Shop \& IMS Core & Red Hat Kraken (\texttt{krkn}) & Prometheus + Kiali degree centrality + Cerberus & No & No & No \\
+Al-Said Ahmad et al.~\cite{alsaidahmad2024exploring} (2024) & Empirical ($760$ runs) & AWS Lambda \& PrestaShop & Lambda Delay / Charles Proxy & AWS CloudWatch \& X-Ray (Response time, error rate) & No & No & Partial (Mean/SD) \\
+Wang et al.~\cite{wang2024cloud} (2024) & Experimental (RA-KAG) & Sock-Shop on K8s & ChaosBlade ($9$ fault modes) & Prometheus traffic weights + K8s Architecture Graph & No & No & Box-plots ($10$ runs) \\
+Verma et al.~\cite{verma2024chaos} (2024) & Tool / Demo (Kraken) & Robot-Shop \& IMS Core & Red Hat Kraken (\texttt{krkn}) & Prometheus + Kiali degree centrality + Cerberus & No & No & No \\
 Oduri~\cite{oduri2025engineering} (2025) & Sim.\ Experiment & E-Commerce Microservices & Chaos Monkey, Gremlin & Prometheus + Grafana + Istio + Resilience4j & No & No & No \\
 Redkar~\cite{redkar2026enhancing} (2026) & Experimental ($5$ tests) & Sock-Shop on AWS EKS & LitmusChaos + Terraform & Prometheus + Grafana (Availability, MTTR, CPU) & No & No & No \\
 Gurudu \& Devineni~\cite{gurudu2026chaos} (2026) & Framework \& Exp. & 5 REST Microservices on K8s & LitmusChaos & Prometheus, Grafana, Jaeger, Elastic Stack & No ($MTTD$ only) & No & No \\
-Nigam et al.\~\cite{nigam2026aiaugmented} (2026) & Experimental (AI/RL) & Online Boutique, Sock-Shop & LitmusChaos, Chaos Mesh & Prometheus, Jaeger, GNN + Transformer + PPO RL & No ($MTTR$ only) & No & Yes ($10$ runs, CPU $\%$) \\
-Movva et al.\~\cite{movva2026aidriven} (2026) & Empirical ($186$ trials) & Single 3-replica service (\texttt{orderapi}) & Custom OS/Container faults ($6$ classes) & Multi-signal rule engine (process, network, \texttt{/healthz}) & No ($MTTD$/$MTTR$) & Partial (No Tracing) & Yes ($\chi^2$, Welch's $t$) \\
+Nigam et al.~\cite{nigam2026aiaugmented} (2026) & Experimental (AI/RL) & Online Boutique, Sock-Shop & LitmusChaos, Chaos Mesh & Prometheus, Jaeger, GNN + Transformer + PPO RL & No ($MTTR$ only) & No & Yes ($10$ runs, CPU $\%$) \\
+Movva et al.~\cite{movva2026aidriven} (2026) & Empirical ($186$ trials) & Single 3-replica service (\texttt{orderapi}) & Custom OS/Container faults ($6$ classes) & Multi-signal rule engine (process, network, \texttt{/healthz}) & No ($MTTD$/$MTTR$) & Partial (No Tracing) & Yes ($\chi^2$, Welch's $t$) \\
 \midrule
 \textbf{This Work (2026)} & \textbf{Controlled $2\times2$ Exp.} & \textbf{OTel Astronomy Shop (Polyglot K8s)} & \textbf{Chaos Mesh v2.6.3 ($3$ strata, $N=30$)} & \textbf{Vanilla CLI (L2) vs.\ Monomodal Trace (L3) vs.\ PANOPTES Multimodal (L4)} & \textbf{Yes ($MTTDiag$ \& $Acc$)} & \textbf{Yes (Exposes Span Bias)} & \textbf{Yes (Wilcoxon, Fisher, $\hat{A}_{12}$, KM)} \\
 \bottomrule
