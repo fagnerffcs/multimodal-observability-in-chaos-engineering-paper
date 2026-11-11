@@ -110,12 +110,12 @@ python3 scripts/analyze_multimodal_observability.py
 
 ---
 
-### 4. Fluxo Metodológico e Desenho Fatorial $2 \times 2$
+### 4. Fluxo Metodológico e Experimento Controlado em Duas Fases
 
-O pipeline automatizado pelos scripts espelha com rigor o desenho fatorial $2 \times 2$ descrito nas Seções 3, 4 e 5 do artigo:
+O pipeline automatizado pelos scripts espelha com rigor o experimento controlado em duas fases descrito nas Seções 3, 4 e 5 do artigo:
 
 ```text
-           [ Desenho Experimental Fatorial 2 x 2 (Wohlin et al. / GQM) ]
+      [ Experimento Controlado em Duas Fases (Wohlin et al. / GQM) ]
                                         │
          ┌──────────────────────────────┴──────────────────────────────┐
          ▼ (Arquitetura Vanilla K8s — OMM L2)                          ▼ (Arquitetura PANOPTES — OMM L3/L4)
