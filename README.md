@@ -44,10 +44,14 @@ Este repositório contém o Pacote de Replicação (*Replication Package*) compl
 │   ├── run-scenario4-trials.py                         # Orquestrador RCA monomodal de Tracing — Cenário 4a (N = 30)
 │   ├── run-scenario4-optimized-trials.py               # Orquestrador RCA multimodal correlacionado PANOPTES — Cenário 4b (N = 30)
 │   └── analyze_multimodal_observability.py             # Inferência estatística não-paramétrica (RQ01–RQ03) e geração dos gráficos
-├── sections/                                           # Código-fonte LaTeX modularizado por seções (01 a 07)
-├── tables/                                             # Tabelas LaTeX modulares (trabalhos relacionados, desenho fatorial e resultados)
-├── sigconf.tex                                         # Documento principal LaTeX (template ACM sigconf)
-├── references.bib                                      # Base bibliográfica BibTeX
+├── acm/                                                # Versão do artigo no formato ACM (sigconf)
+│   ├── sigconf.tex                                     # Documento principal LaTeX (template ACM sigconf)
+│   ├── references.bib                                  # Base bibliográfica BibTeX
+│   ├── sections/                                       # Código-fonte LaTeX modularizado por seções (01 a 07)
+│   ├── tables/                                         # Tabelas LaTeX modulares
+│   └── output/                                         # PDF compilado e artefatos auxiliares
+├── emse/                                               # Diretório reservado para submissão à EMSE (Springer)
+├── jss/                                                # Diretório reservado para submissão ao JSS (Elsevier)
 ├── LICENSE                                             # Licença MIT do pacote de replicação
 └── README.md                                           # Documentação detalhada do pacote de replicação
 ```
@@ -56,7 +60,7 @@ Este repositório contém o Pacote de Replicação (*Replication Package*) compl
 
 ## ⚙️ Automação e Reprodução Experimental (`scripts/`)
 
-Para atender integralmente aos padrões de **Ciência Aberta (Open Science & Empirical Standards da ACM/IEEE)**, todo o pipeline experimental — desde o provisionamento do cluster Kubernetes com paridade estrita de hardware até a execução dos quatro cenários fatoriais ($2 \times 2$) e a geração dos testes estatísticos e gráficos do artigo — foi automatizado no diretório `scripts/`.
+Para atender integralmente aos padrões de **Ciência Aberta (Open Science & Empirical Standards da ACM/IEEE)**, todo o pipeline experimental — desde o provisionamento do cluster Kubernetes com paridade estrita de hardware até a execução dos cenários do experimento controlado em duas fases e a geração dos testes estatísticos e gráficos do artigo — foi automatizado no diretório `scripts/`.
 
 ### 1. Provisionamento do Ambiente (`run_k3d_scenario01.sh` & `run_k3d_scenario02.sh`)
 

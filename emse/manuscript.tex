@@ -1,0 +1,472 @@
+\documentclass[pdflatex]{sn-jnl}
+
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{amsthm}
+\usepackage{mathrsfs}
+\usepackage[title]{appendix}
+\usepackage{xcolor}
+\usepackage{textcomp}
+\usepackage{manyfoot}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds, calc}
+\usepackage{placeins}
+\usepackage{xurl}
+\usepackage[numbers,sort&compress]{natbib}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\graphicspath{{../}}
+\bibliographystyle{unsrtnat}
+\raggedbottom
+
+\begin{document}
+
+\title[Multimodal Observability in Chaos Engineering]{Multimodal Observability in Chaos Engineering: Evaluating Root-Cause Diagnosis and Overhead in Microservices}
+
+\author*[1]{\fnm{Fagner} \sur{Silva}}\email{ffcs@cin.ufpe.br}
+\equalcont{These authors contributed equally to this work.}
+
+\author[2]{\fnm{Jackson} \sur{Raniel}}\email{jackson.florencio@upe.br}
+
+\author[1]{\fnm{Vinícius} \sur{Cardoso Garcia}}\email{vcg@cin.ufpe.br}
+\equalcont{These authors contributed equally to this work.}
+
+\affil*[1]{\orgdiv{Centro de Informática}, \orgname{Universidade Federal de Pernambuco (UFPE)}, \orgaddress{\city{Recife}, \state{Pernambuco}, \country{Brazil}}}
+
+\affil[2]{\orgdiv{Campus Caruaru}, \orgname{Universidade de Pernambuco (UPE)}, \orgaddress{\city{Caruaru}, \state{Pernambuco}, \country{Brazil}}}
+
+\abstract{Chaos engineering has emerged as an essential empirical discipline for uncovering latent vulnerabilities in cloud-native microservices orchestrated by Kubernetes. However, injecting controlled perturbations without mature, cross-layer telemetry risks inducing unobservable cascading failures or misattributing root causes. While recent studies propose coupling fault injection with observability toolchains, the literature lacks controlled experimental evaluations that decouple symptom detection from root-cause diagnosis across distinct observability maturity levels and instrumentation overheads. Grounded in experimental software engineering guidelines, this paper presents a two-phase controlled experiment on a polyglot microservice benchmark (CNCF OpenTelemetry Astronomy Shop): (1) a paired randomized block design across $N=30$ stratified Chaos Mesh campaigns (replicated across two independent seeds, \texttt{SEED=42} and out-of-sample \texttt{SEED=43}, totaling $N=60$ paired trials) spanning network degradation, pod termination, and CPU saturation, coupled with (2) a steady-state baseline comparison ($N=30$, plus $k=5$ independent deployment replications) to quantify telemetry resource overhead. We compare native Kubernetes CLI inspection (with and without \texttt{kubectl top} polling, OMM Level 2), monomodal distributed tracing (naive inclusive $T_{\text{span}}$ and self-time $T_{\text{self}}$, OMM Level 3), and multi-pillar observability combining Prometheus metrics, Loki logs, and exclusive span self-time decomposition (both priority-routed in PANOPTES S4b and uncorrelated in S4c, OMM Level 4). Our findings show that naive inclusive tracing suffers from \textit{Cascading Span Bias} ($0.00\%$ accuracy, $300.00\,\text{s}$ penalized latency), while adding $T_{\text{self}}$ to monomodal tracing lifts accuracy to $40.00\%$ ($12/30$). Native CLI with \texttt{kubectl top} reaches $66.67\%$ (\texttt{SEED=42}) and $60.00\%$ (\texttt{SEED=43}), whereas PANOPTES achieves $83.33\%$ ($25/30$, \texttt{SEED=42}) and $80.00\%$ ($24/30$, \texttt{SEED=43})—a pooled $81.67\%$ vs.\ $63.33\%$ advantage ($N=60$, McNemar $p = 7.39 \times 10^{-3}$, Wilcoxon $p = 4.46 \times 10^{-3}$). Moreover, uncorrelated multi-pillar querying (S4c) achieves $86.67\%$ ($26/30$, $p = 1.000$ vs.\ S4b), demonstrating that diagnostic gains stem from multi-pillar coverage and intra-trace $T_{\text{self}}$ rather than cross-pillar \texttt{trace\_id} linkage. Across $k=5$ deployments, total cluster CPU rises by $+115.61\% \pm 79.10\%$ (and $+191.2\%$ in the primary run due to SDK export), while the dedicated control plane consumes $14.48\% \pm 5.99\%$ of instrumented workload CPU and $33.39\% \pm 1.57\%$ of worker-node RAM.}
+
+\keywords{Chaos Engineering, Observability, Cloud-Native Microservices, Kubernetes, Root-Cause Analysis, Instrumentation Overhead, Experimental Software Engineering}
+
+\maketitle
+\section{Introduction}
+\label{sec:introduction}
+
+Modern enterprise software increasingly relies on cloud-native architectures composed of loosely coupled, polyglot microservices orchestrated by Kubernetes~\cite{gannon_2017, vancamp24, owotogbe2026tenyears}. While container orchestration provides elastic scaling and automated self-healing for basic process crashes, the combinatorial explosion of synchronous (HTTP/gRPC) and asynchronous (message broker) dependencies introduces severe structural fragility~\cite{kosinska_2023, mailewa2025review}. In such environments, localized infrastructure perturbations—such as transient network latency, container memory pressure, or noisy-neighbor CPU throttling—frequently propagate across service boundaries, triggering cascading timeouts and systemic outages that static testing cannot anticipate~\cite{basiri_2016, alsaidahmad2024exploring}.
+
+To proactively uncover these latent weaknesses, \textbf{Chaos Engineering} has evolved over the past decade from ad-hoc virtual machine termination scripts into a disciplined resilience practice supported by Kubernetes-native frameworks such as Chaos Mesh and LitmusChaos~\cite{owotogbe2026tenyears, owotogbe2026chaos, zhang2021chaos}. By intentionally injecting controlled faults into production-like environments, engineers test whether distributed systems maintain steady-state Service Level Objectives (SLOs) under turbulent conditions~\cite{basiri_2016, rosenthal2020chaos}. However, chaos engineering and \textbf{Observability}—the capability to infer internal system states from external telemetry outputs (metrics, logs, distributed traces, and platform events)~\cite{kalman_1959, sridharan_2018}—are inextricably linked. Injecting faults into a distributed cluster without multi-layered telemetry visibility reduces chaos experiments to blind perturbations that obscure fault propagation paths~\cite{simonsson_2021, gurudu2026chaos, li2022enjoy}.
+
+Despite growing interest in uniting chaos engineering and observability~\cite{gurudu2026chaos, beyer2016sre, poltronieri2022chaos}, a critical methodological gap persists in the literature. First, recent studies that integrate chaos injection with observability tools primarily measure coarse symptom-level detection (\textit{Mean Time to Detect} — $MTTD$) or platform restart recovery ($MTTR$) without evaluating whether the diagnostic pipeline accurately isolates the true downstream root-cause microservice (\textit{Mean Time to Diagnose} — $MTTDiag$ and Diagnostic Accuracy — $Acc$)~\cite{gurudu2026chaos, flora2022resilience, soldani2022anomaly}. Second, existing empirical evaluations on single services demonstrate that default Kubernetes controls fail on \textit{process-invisible} faults (e.g., network degradation and CPU starvation)~\cite{movva2026aidriven}, yet do not examine how naive monomodal distributed tracing in multi-service topologies suffers from \textit{Cascading Span Bias}—where upstream ingress spans accumulate downstream delays under inclusive duration ranking ($T_{\text{span}}$) and induce systematic root-cause misattribution~\cite{gan2019seer, yu2021microrank}. Third, while multi-pillar instrumentation is essential for accurate chaos diagnosis, both its dedicated control-plane footprint and its application-level SDK runtime overhead ($\Delta_{\text{CPU}}, \Delta_{\text{RAM}}$) must be empirically quantified against operational tolerance budgets~\cite{haghshenas_2023, volpert_2025}.
+
+To bridge this gap, this paper presents a rigorous two-phase controlled experiment following the methodological guidelines of Wohlin et al.~\cite{wohlin_2012} and the Goal/Question/Metric (GQM) paradigm~\cite{basili_1994}. We evaluate a closed-loop diagnostic Chaos Engineering and Multimodal Observability architecture (PANOPTES) deployed on Kubernetes running the polyglot CNCF OpenTelemetry Astronomy Shop benchmark~\cite{opentelemetry_demo, wang2024building} under 30 paired, stratified Chaos Mesh fault campaigns. Specifically, this work investigates three Research Questions (RQs):
+\begin{itemize}
+    \item \textbf{RQ01 (Diagnostic Efficiency under Chaos):} To what extent does integrating multimodal observability correlation with chaos engineering reduce the root-cause diagnostic latency ($MTTDiag$) compared to native Kubernetes CLI inspection?
+    \item \textbf{RQ02 (Diagnostic Accuracy and Cascading Fault Isolation):} How do distinct observability maturity levels—native CLI inspection (Level 2), naive monomodal distributed tracing using inclusive span duration ranking (Level 3), and multimodal observability combining exclusive span self-time decomposition with pillar-specialized metrics and logs (Level 4)—impact root-cause localization accuracy ($Acc$) across network, pod, and compute fault classes?
+    \item \textbf{RQ03 (Instrumentation Overhead Trade-off):} What is the steady-state computational and memory overhead imposed by the dedicated multi-layer observability control plane and application-level telemetry instrumentation required to support automated chaos diagnosis?
+\end{itemize}
+
+The primary contributions of this paper are fourfold: (1) a synthesis and taxonomic positioning of cloud-native chaos engineering and observability studies; (2) the formal and empirical characterization of the \textit{Cascading Span Bias} in naive monomodal tracing during microservice chaos experiments, decoupling the intra-pillar gain of exclusive span self-time decomposition ($T_{\text{self}}$) on network faults from the cross-pillar gain of multimodal correlation (PromQL + LogQL) on compute and pod faults; (3) statistical proof across $N=30$ paired trials demonstrating that PANOPTES increases root-cause diagnostic accuracy from $20.00\%$ (native CLI) and $0.00\%$ (naive monomodal tracing) to $83.33\%$ while reducing median $MTTDiag$ by $94.24\%$ ($300.00\,\text{s} \allowbreak\rightarrow\allowbreak 17.27\,\text{s}$); and (4) an open-source replication package containing all Infrastructure-as-Code (IaC) manifests, Chaos Mesh definitions, and automated statistical pipelines.
+
+
+\section{Background and Related Work}
+\label{sec:background}
+
+This section establishes the theoretical and empirical foundations of our study. We first trace the evolution of cloud-native chaos engineering and real-world fault distributions in Kubernetes, then formalize the observability maturity levels and instrumentation trade-offs governing root-cause diagnosis, and finally position our work against related empirical studies.
+
+\subsection{Evolution of Cloud-Native Chaos Engineering}
+Introduced by Netflix in 2010 and formalized in academic literature by Basiri et al.~\cite{basiri_2016, basiri_2019}, Chaos Engineering is the discipline of experimenting on distributed software systems to build confidence in their capability to withstand turbulent conditions in production. Over the past decade, the field has progressed through a clear evolutionary trajectory, recently synthesized by Owotogbe et al.~\cite{owotogbe2026tenyears, owotogbe_mlr_2025} and Zhang et al.~\cite{zhang2021chaos, zhang2022maximizing}. Whereas early ``Chaos 1.0'' practices relied on manual or randomly scheduled virtual machine terminations (e.g., Chaos Monkey), modern cloud-native chaos engineering~\cite{rosenthal2020chaos, heorhiadi2016gremlin} targets ephemeral, containerized microservices orchestrated by Kubernetes through declarative Chaos-as-Code Custom Resource Definitions (CRDs).
+
+In a large-scale empirical study mining $1{,}275$ open-source repositories and $2{,}410$ configured fault instances across the top 10 chaos tools, Owotogbe et al.~\cite{owotogbe2026chaos} demonstrated that real-world chaos experimentation is heavily concentrated around three infrastructure and platform fault categories, which collectively account for $97.42\%$ of all configurations: (1) \textbf{Network Faults ($44.85\%$)}, led by latency injection, packet loss, and partition; (2) \textbf{Instance/Pod Termination ($29.96\%$)}, testing orchestrator self-healing and connection recovery; and (3) \textbf{Resource Stress ($22.61\%$)}, encompassing CPU, memory, and disk saturation. Conversely, application-level code faults account for only $2.57\%$~\cite{owotogbe2026chaos}, corroborating industrial evidence reported by Verma et al.~\cite{verma2024chaos} that approximately $70\%$ of outages in large-scale cloud-native systems stem from compute, memory, and network infrastructure perturbations. Within the CNCF landscape, Chaos Mesh and LitmusChaos have consolidated as the leading Kubernetes-native operators supporting declarative fault injection across these three core strata~\cite{owotogbe2026chaos, poltronieri2022chaos, mailewa2025review}.
+
+\subsection{Observability Maturity and Instrumentation Trade-offs}
+Conducting controlled fault injection requires a corresponding telemetry architecture capable of observing internal state transitions~\cite{simonsson_2021, poltronieri2022chaos, li2022enjoy}. However, telemetry instrumentation spans multiple abstraction layers—hardware, OS kernel (e.g., eBPF), language runtime, and application code—governed by an inherent trade-off between semantic visibility and runtime overhead (\textit{probe effect})~\cite{cantrill_2004, shende_2001, haghshenas_2023, volpert_2025}. In Kubernetes clusters, collecting metrics (Prometheus), logs (Loki/ELK), and distributed traces (OpenTelemetry/Jaeger/Tempo) in isolated silos corresponds to intermediate capability stages in the Observability Maturity Model (OMM)~\cite{valbusa_2025, agarwal_2022}:
+\begin{itemize}
+    \item \textbf{OMM Level 2 (Ad-Hoc / Native Platform Inspection):} Operators rely on unindexed container logs and coarse kubelet resource polling (\texttt{kubectl get/\allowbreak logs/\allowbreak top}) without cross-service context propagation.
+    \item \textbf{OMM Level 3 (Managed / Siloed Pillars — Naive Monomodal Analysis):} Metrics, logs, and traces are collected into centralized datastores, but analyzed monomodally within isolated silos (e.g., ranking distributed trace spans by inclusive total duration $T_{\text{span}}$ without exclusive self-time decomposition or cross-validating container \texttt{cgroup} metrics and termination logs).
+    \item \textbf{OMM Level 4 (Optimized / Multimodal Correlated \& Topology-Aware):} Telemetry signals are semantically linked across microservice boundaries, combining intra-pillar exclusive trace span self-time decomposition ($T_{\text{self}}$) and L4/L7 peer attribution with cross-pillar kernel/\texttt{cgroup} resource metrics and structured log streams for automated Root-Cause Analysis (RCA).
+\end{itemize}
+
+\begin{table}[!htbp]
+\centering
+\tiny
+\sloppy
+\setlength{\tabcolsep}{1.8pt}
+\renewcommand{\arraystretch}{1.15}
+\caption{Comparative Positioning of Related Cloud-Native Chaos Engineering and Observability Studies}
+\label{tab:related_work_chaos}
+\begin{tabularx}{\textwidth}{@{}L{1.40cm} L{1.20cm} L{1.40cm} L{1.35cm} Y L{1.45cm} L{1.05cm} L{1.30cm}@{}}
+\toprule
+\textbf{Study (Year)} & \textbf{Type} & \textbf{Topology / SUT} & \textbf{Chaos Tooling} & \textbf{Observability \& Diagnostic Mechanism} & \textbf{Sep.\ $MTTDiag$?} & \textbf{Multi vs.\ Mono?} & \textbf{Overhead \& Stats?} \\
+\midrule
+Heorhiadi et al.~\cite{heorhiadi2016gremlin} (2016) & Sys.\ Framew. & Cloud Micro\-services & Gremlin (API proxy) & Assertions on trace/log outputs & No & No & No \\
+Yu et al.~\cite{yu2021microrank} (2021) & Empirical (RCA) & Hipster-Shop, Train-\allowbreak Ticket & ChaosBlade (CPU, net) & Trace spectrum analysis (MicroRank) & Yes (Top-$k$ Acc) & No (Trace only) & Partial (Exec.\ time) \\
+Flora et al.~\cite{flora2022resilience} (2022) & Experimental & Sock-Shop on K8s & Custom Pod / Res.\ faults & Prometheus + K8s probes (Avail.) & No & No & Partial \\
+Al-Said Ahmad et al.~\cite{alsaidahmad2024exploring} (2024) & Empirical ($760$ runs) & AWS Lambda, Presta\-Shop & Lambda Delay / Proxy & CloudWatch \& X-Ray (RT, err.\ rate) & No & No & Partial (Mean/SD) \\
+Wang et al.~\cite{wang2024cloud} (2024) & Exp.\ (RA-KAG) & Sock-Shop on K8s & ChaosBlade ($9$ modes) & Prometheus weights + K8s Arch.\ Graph & No & No & Box-plots ($10$ runs) \\
+Verma et al.~\cite{verma2024chaos} (2024) & Tool / Demo & Robot-Shop, IMS Core & Red Hat Kraken (\texttt{krkn}) & Prometheus + Kiali + Cerberus & No & No & No \\
+Gurudu \& Devineni~\cite{gurudu2026chaos} (2025) & Framew.\ \& Exp. & 5 REST Svcs on K8s & LitmusChaos & Prometheus, Grafana, Jaeger, Elastic & No ($MTTD$ only) & No & No \\
+Nigam et al.~\cite{nigam2026aiaugmented} (2025) & Exp.\ (AI/RL) & Online Boutique, Sock-Shop & LitmusChaos, Chaos Mesh & Prometheus, Jaeger, GNN+\allowbreak Transf.+\allowbreak PPO & No ($MTTR$ only) & No & Yes ($10$ runs, CPU) \\
+Movva et al.~\cite{movva2026aidriven} (2025) & Empirical ($186$ trials) & Single svc (\texttt{orderapi}) & Custom OS/Cont.\ ($6$ cl.) & Multi-signal rules (proc, net, \texttt{/healthz}) & No ($MTTD$/\allowbreak$MTTR$) & Partial (No Trace) & Yes ($\chi^2$, Welch $t$) \\
+\midrule
+\textbf{This Work (2026)} & \textbf{Two-Phase Exp.} & \textbf{OTel Astronomy Shop} & \textbf{Chaos Mesh v2.6.3 ($N=30$)} & \textbf{CLI (L2) vs.\ Trace (L3) vs.\ PANOPTES (L4)} & \textbf{Yes ($MTTDiag$, $Acc$)} & \textbf{Yes (Span Bias)} & \textbf{Yes (Wilcoxon, Fisher, $\hat{A}_{12}$, KM)} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Related Empirical Studies and Research Gap}
+Table~\ref{tab:related_work_chaos} synthesizes key primary studies from the cloud-native chaos engineering and microservice RCA literature and contrasts them with our experimental design. Existing empirical contributions fall into three main categories:
+
+\textbf{Workload Degradation and Multi-Fault Prioritization:} Early systematic resilience frameworks such as Gremlin by Heorhiadi et al.~\cite{heorhiadi2016gremlin} and system-call fault injection by Simonsson et al.~\cite{simonsson_2021} and Zhang et al.~\cite{zhang2021chaos, zhang2022maximizing} established automated perturbation primitives for microservices. More recently, Al-Said Ahmad et al.~\cite{alsaidahmad2024exploring} executed $760$ experimental runs across AWS Lambda and containerized PrestaShop workloads under varying concurrent user loads and injected delays, revealing non-linear availability cliffs and hidden billing anomalies. Wang et al.~\cite{wang2024cloud} proposed the Kubernetes Architecture Graph (RA-KAG) using ChaosBlade on Sock-Shop, improving valid multi-point fault discovery rates by over $200\%$ compared to random selection. Similarly, Verma et al.~\cite{verma2024chaos} introduced a Prometheus/Kiali-driven Chaos Recommender for Red Hat Kraken, while Nigam et al.~\cite{nigam2026aiaugmented} combined Graph Neural Networks (GNNs), Transformers, and Reinforcement Learning (PPO) across Kubernetes, Edge, and GPU testbeds to reduce SLO violations by $46\%$. However, these works focus on \textit{selecting or executing} chaos experiments rather than evaluating the \textit{diagnostic accuracy} of the underlying observability architecture in pinpointing root causes.
+
+\textbf{Resilience Patterns, Distributed Tracing RCA, and Chaos-Observability Integration:} Foundational microservice debugging systems such as Seer~\cite{gan2019seer} and MicroRank~\cite{yu2021microrank} demonstrated the power of distributed trace analysis for latency localization, while surveys by Soldani and Brogi~\cite{soldani2022anomaly} and Li et al.~\cite{li2022enjoy} highlighted the industrial need to combine traces with metrics and logs. In the chaos engineering domain, Poltronieri et al.~\cite{poltronieri2022chaos} and Flora et al.~\cite{flora2022resilience} evaluated Kubernetes self-healing and fault tolerance under container perturbations. Most closely related to our work, Gurudu and Devineni~\cite{gurudu2026chaos} integrated LitmusChaos with Prometheus, Grafana, Jaeger, and the Elastic Stack across five Kubernetes microservices, reporting a $75\%$ reduction in $MTTD$ ($180\,\text{s} \rightarrow 45\,\text{s}$) and a $73.8\%$ reduction in $MTTR$ ($420\,\text{s} \rightarrow 110\,\text{s}$). Nevertheless, Gurudu and Devineni~\cite{gurudu2026chaos} do not distinguish initial symptom alerting ($MTTD$) from verified root-cause localization ($MTTDiag$), do not compare naive monomodal trace analysis against multimodal telemetry correlation, and omit statistical hypothesis testing and instrumentation overhead profiling.
+
+\textbf{Multi-Signal Diagnosis of Process-Invisible Faults:} Recently, Movva et al.~\cite{movva2026aidriven} conducted a 186-trial controlled evaluation across six fault classes in Kubernetes, demonstrating that reactive container restart policies resolve only $47.9\%$ of faults because they are blind to \textit{process-invisible} perturbations (network partitions, silent hangs, and CPU starvation), whereas a multi-signal diagnostic policy achieved $96.7\%$ recovery ($\chi^2 = 96.6, p < 0.001$). However, Movva et al.~\cite{movva2026aidriven} evaluated a single isolated HTTP microservice (\texttt{orderapi}) on a single node without distributed tracing or cross-service call chains. In multi-hop microservice topologies, downstream latency or resource starvation propagates upstream, creating ambiguous failure signatures across the call graph~\cite{owotogbe2026tenyears, yu2021microrank}. Our study directly addresses this gap by conducting a two-phase controlled experiment—combining a paired one-factor, three-treatment randomized block design under chaos with a steady-state baseline comparison—on a polyglot microservice call graph, isolating the diagnostic accuracy, latency survival curves, and resource overhead across OMM Levels 2, 3, and 4.
+
+
+\section{Experimental Methodology}
+\label{sec:methodology}
+
+To evaluate the interplay between chaos engineering fault classes, observability maturity levels, and instrumentation overhead with high internal, construct, and conclusion validity, we designed a controlled experiment adhering to the guidelines of Wohlin et al.~\cite{wohlin_2012} and structured via the Goal/Question/Metric (GQM) framework~\cite{basili_1994}.
+
+\subsection{Goal, Research Questions, and Hypotheses}
+Following the GQM template~\cite{basili_1994}, our study goal is defined as: \textbf{Analyze} cloud-native observability architectures across distinct capability levels under Chaos Engineering campaigns; \textbf{to conduct an} experimental evaluation and comparison; \textbf{with respect to} root-cause diagnostic efficiency ($MTTDiag$), diagnostic localization accuracy ($Acc$), and steady-state resource overhead ($\Delta_{\text{CPU}}, \Delta_{\text{RAM}}$); \textbf{from the point of view of} Site Reliability Engineers (SREs) and cloud-native software architects; \textbf{in the context of} a Kubernetes cluster executing a polyglot microservice benchmark subjected to network, pod, and compute perturbations.
+
+From this goal and the three Research Questions introduced in Section~\ref{sec:introduction}, we formulate three pairs of null ($H_0$) and alternative ($H_1$) hypotheses:
+
+\begin{itemize}
+    \item \textbf{Diagnostic Efficiency Hypothesis (Addressing RQ01):}
+    \begin{itemize}
+        \item $H_{0,1}$: Multimodal correlated observability (PANOPTES) does not significantly reduce root-cause diagnostic latency compared to native Kubernetes CLI inspection ($\text{Median}(\mathit{MTTDiag}_{\text{Multi}}) \allowbreak\ge\allowbreak \text{Median}(\mathit{MTTDiag}_{\text{Vanilla}})$).
+        \item $H_{1,1}$: Multimodal correlated observability yields a statistically significant reduction in both raw and accuracy-penalized root-cause diagnostic latency ($\text{Median}(\mathit{MTTDiag}_{\text{Multi}}) \allowbreak<\allowbreak \text{Median}(\mathit{MTTDiag}_{\text{Vanilla}})$) and accelerates time-to-diagnosis survival convergence.
+    \end{itemize}
+    \item \textbf{Diagnostic Accuracy Hypothesis (Addressing RQ02):}
+    \begin{itemize}
+        \item $H_{0,2}$: Root-cause localization accuracy under chaos injection does not significantly differ across native CLI inspection ($Acc_{\text{Vanilla}}$), naive monomodal distributed tracing ($Acc_{\text{Mono}}$), and multimodal correlation ($Acc_{\text{Multi}}$).
+        \item $H_{1,2}$: Multimodal correlation achieves significantly higher root-cause diagnostic accuracy than both native CLI inspection ($Acc_{\text{Multi}} \allowbreak>\allowbreak Acc_{\text{Vanilla}}$) and naive monomodal distributed tracing ($Acc_{\text{Multi}} \allowbreak>\allowbreak Acc_{\text{Mono}}$) under Holm-Bonferroni correction ($\alpha_{\text{adj}} = \alpha / 3 = 0.0167$), overcoming upstream cascading span bias and process-invisible fault blindness.
+    \end{itemize}
+    \item \textbf{Bounded Control-Plane Overhead Hypothesis (Addressing RQ03):}
+    Separating the application-level OTLP SDK instrumentation cost (\textit{probe effect}, $\Delta_{\text{SDK}}^{\text{CPU}} = R_{\text{work}}^{\text{CPU}} - R_{\text{S1}}^{\text{CPU}}$) from the dedicated observability control-plane footprint ($R_{\text{obs}}$):
+    \begin{itemize}
+        \item $H_{0,3}$: The steady-state resource overhead of the dedicated observability control plane exceeds acceptable operational bounds, either in proportional CPU relative to the instrumented workload ($\tau_{\text{CPU}} = R_{\text{obs}}^{\text{CPU}} / R_{\text{work}}^{\text{CPU}} \ge \theta_{\text{CPU}} = 0.15$) or in resident memory relative to total cluster capacity ($\tau_{\text{RAM}} = R_{\text{obs}}^{\text{RAM}} / C_{\text{cluster}}^{\text{RAM}} \ge \theta_{\text{RAM}} = 0.30$).
+        \item $H_{1,3}$: The dedicated observability control-plane overhead remains statistically bounded within operational tolerance thresholds for both CPU ($\tau_{\text{CPU}} = R_{\text{obs}}^{\text{CPU}} / R_{\text{work}}^{\text{CPU}} < 0.15$) and resident memory ($\tau_{\text{RAM}} = R_{\text{obs}}^{\text{RAM}} / C_{\text{cluster}}^{\text{RAM}} < 0.30$).
+    \end{itemize}
+\end{itemize}
+
+\begin{table}[!htbp]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.15}
+\caption{Two-Phase Controlled Experimental Design Matrix (Coupled Overhead and Diagnostic Sub-Experiments)}
+\label{tab:factorial_scenarios}
+\begin{tabularx}{\textwidth}{@{}L{2.2cm} Y Y@{}}
+\toprule
+\textbf{Experimental Phase} & \textbf{Control / Baseline Regimes} & \textbf{Observability Treatment Regimes} \\
+\midrule
+\textbf{Sub-Exp.\ I: Steady-State Overhead} ($N=30$, $\Delta t=16\,\text{s}$, RQ03) & \textbf{Scenario 1 (Uninstrumented Baseline):} Profiles uninstrumented workload CPU/RAM ($R_{\text{S1}}$) without telemetry agents or OTLP SDK export. & \textbf{Scenario 2 (Instrumented + PANOPTES Control Plane):} Separates OTLP SDK workload footprint ($R_{\text{work}}$) from dedicated observability backend tax ($R_{\text{obs}}$) against $\theta_{\text{CPU}}=15\%, \theta_{\text{RAM}}=30\%$. \\
+\midrule
+\textbf{Sub-Exp.\ II: Chaos-State RCA} ($N=30$ paired blocks, \texttt{SEED=42}, RQ01--RQ02) & \textbf{Scenario 3 (OMM L2 — Native CLI RCA):} Automated RCA via \texttt{kubectl get/\allowbreak logs/\allowbreak top} (+ replication \textbf{S3-Strat}). & \textbf{Scenario 4a (OMM L3 — Naive Monomodal Trace RCA, $T_{\text{span}}$)} vs.\ \textbf{Scenario 4b (OMM L4 — PANOPTES Multimodal RCA + $T_{\text{self}}$)} via HTTP APIs. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Experimental Design and Independent Variables}
+Because steady-state resource profiling and active fault localization measure disjoint dependent variables ($\Delta_{\text{CPU}}, \Delta_{\text{RAM}}$ vs.\ $MTTDiag, Acc$), we structure our investigation as a \textbf{Two-Phase Controlled Experiment} (comprising two coupled sub-experiments on the same Kubernetes testbed, summarized in Table~\ref{tab:factorial_scenarios}) rather than an orthogonal factorial crossing:
+\begin{enumerate}
+    \item \textbf{Sub-Experiment I (Steady-State Baseline Comparison — Scenarios~1 and 2, addressing RQ03):} A two-group baseline comparison ($N=30$ independent steady-state samples spaced by $\Delta t = 16\,\text{s}$) that isolates (i) the application-level OTLP SDK instrumentation cost ($\Delta_{\text{SDK}} = R_{\text{work}} - R_{\text{S1}}$) and (ii) the dedicated observability control-plane overhead ($R_{\text{obs}}$, comprising the OTel Collector, Prometheus, Loki, Tempo, and Grafana).
+    \item \textbf{Sub-Experiment II (Paired One-Factor, Three-Treatment Randomized Block Design under Chaos — Scenarios~3, 4a, and 4b, addressing RQ01 and RQ02):} Evaluates a single primary experimental factor—\textbf{Diagnostic Regime / Observability Maturity}—across three treatment levels paired across $N=30$ stratified fault blocks: \textbf{Scenario~3} (OMM Level 2: Native Kubernetes CLI RCA, accompanied by a same-seed replication campaign \textbf{Scenario~3-Stratified} to verify baseline stability under \texttt{RANDOM\_SEED = 42}), \textbf{Scenario~4a} (OMM Level 3: Naive Monomodal Trace RCA ranking spans by inclusive duration $T_{\text{span}}$), and \textbf{Scenario~4b} (OMM Level 4: PANOPTES Multimodal RCA combining exclusive span self-time $T_{\text{self}}$ with pillar-specialized PromQL and LogQL verification).
+\end{enumerate}
+
+Within Sub-Experiment II (Scenarios~3, 3-Stratified, 4a, and 4b), each block $i \in \{1, \dots, 30\}$ is generated deterministically (\texttt{RANDOM\_SEED = 42}) by stratifying two blocking variables:
+\begin{enumerate}
+    \item \textbf{Chaos Fault Class (3 Strata, mirroring the $97.42\%$ empirical distribution in~\cite{owotogbe2026chaos}):} Orchestrated declaratively via \textbf{Chaos Mesh v2.6.3} CRDs:
+    \begin{itemize}
+        \item \textit{Network Degradation (\texttt{NetworkChaos} — \texttt{network-delay}, $n=10$):} Injects $2000\,\text{ms}$ kernel \texttt{tc-netem} egress latency ($\pm 100\,\text{ms}$ jitter, \texttt{direction: to}, duration $180\,\text{s}$) into the target pod's network namespace, inducing cascading upstream RPC timeouts.
+        \item \textit{Pod Termination (\texttt{PodChaos} — \texttt{pod-kill}, $n=9$):} Forces immediate container termination (\texttt{action: pod-kill}), testing forensic log preservation and restart-delta attribution across ephemeral pod replacement.
+        \item \textit{Compute Saturation (\texttt{StressChaos} — \texttt{cpu-stress}, $n=11$):} Spawns 2 \texttt{stress-ng} workers at $100\%$ load inside the target container's Linux \texttt{cgroup} for $180\,\text{s}$, simulating noisy-neighbor CPU throttling without triggering process crashes.
+    \end{itemize}
+    \item \textbf{Target Microservice Locus (4 Strata):} Perturbations are injected into the critical e-commerce checkout dependency pool $\mathcal{P}_{\text{target}} = \{\texttt{cart},\allowbreak \texttt{currency},\allowbreak \texttt{payment},\allowbreak \texttt{shipping}\}$. To prevent collateral perturbation of backing caches sharing label prefixes (e.g., isolating \texttt{cart} from \texttt{valkey-cart}), the orchestrator resolves the active pod identifier and binds the Chaos Mesh CRD via explicit pod-instance selection (\texttt{spec.\allowbreak selector.\allowbreak pods}).
+\end{enumerate}
+
+\subsection{Target System Under Test and Infrastructure}
+The experimental testbed is deployed on a multi-node Kubernetes cluster (Rancher K3s v1.34.5 / K3d) running on isolated Linux containers with strict per-node \texttt{cgroup} hardware parity ($2.0\,\text{vCPUs}$ and $4096\,\text{MiB}$ RAM per worker node, $12\,\text{GiB}$ total cluster capacity). As our System Under Test (SUT), we deploy the \textbf{CNCF OpenTelemetry Astronomy Shop (\texttt{otel-demo} v3.1.0)}~\cite{opentelemetry_demo}, a canonical polyglot microservice benchmark written in Go, Python, .NET, Java, Rust, C++, and TypeScript/Node.js communicating via HTTP/REST, gRPC, and Apache Kafka. Steady-state synthetic user traffic is generated continuously by a Locust-based~\cite{locust_framework} \texttt{loadgenerator} pod. To prevent host swap thrashing (\texttt{kswapd0}) on $4\,\text{GiB}$ worker nodes while preserving the complete e-commerce transaction graph (including \texttt{frontend-proxy}, \texttt{frontend}, \texttt{checkout}, \texttt{product-catalog}, \texttt{kafka}, \texttt{valkey-cart}, and $\mathcal{P}_{\text{target}}$), eight auxiliary non-transactional demo pods (e.g., in-cluster OpenSearch and LLM chatbots) are scaled to zero replicas during testbed commissioning.
+
+\subsection{Dependent Variables and Statistical Protocol}
+To eliminate human operator variance and confirmation bias~\cite{wohlin_2012, sjoberg_2007}, fault diagnosis in Scenarios~3, 4a, and 4b is executed autonomously by deterministic Python RCA agents operating at identical polling cadences ($3\,\text{s}$ initial propagation wait, $4\,\text{s}$ polling step) and completely blind to the injected ground-truth locus. Each trial is preceded by CRD cleanup, pod readiness verification, and a $20\,\text{s}$ stabilization cooldown. We measure four primary dependent variables:
+\begin{enumerate}
+    \item \textbf{Diagnostic Latency ($MTTDiag$) vs.\ Time to False Alert ($T_{\text{conv}}$, in seconds):} Let $T_{\text{conv}} = T_{\text{diag}} - T_0$ denote the raw wall-clock time between authoritative Kubernetes API creation of the Chaos Mesh CRD ($T_0$) and algorithmic convergence ($T_{\text{diag}}$), right-censored at $T_{\text{max}} = 300.00\,\text{s}$ if no candidate is returned. Because premature convergence onto a wrong microservice ($Acc = 0$) represents a false alert rather than a valid diagnosis, we explicitly distinguish between (a) \textit{raw convergence time} $T_{\text{conv}}$ (which equals \textit{Time to False Alert} when $Acc = 0$) and (b) \textit{accuracy-penalized diagnostic latency} $MTTDiag_{\text{pen}}$, where any misattributed trial ($Acc = 0$) is assigned the operational ceiling penalty of $300.00\,\text{s}$.
+    \item \textbf{Diagnostic Accuracy ($Acc \in \{0, 1\}$):} Binary indicator equal to $1$ if and only if the diagnosed microservice matches the ground-truth injected locus within $300\,\text{s}$, and $0$ otherwise (recording whether failure stemmed from misattribution or right-censored timeout).
+    \item \textbf{Steady-State CPU and Memory Overhead ($\Delta_{\text{CPU}}, \tau_{\text{CPU}}, \tau_{\text{RAM}}$):} Sampled across $N=30$ independent steady-state observations spaced by $\Delta t = 16\,\text{s}$ ($480\,\text{s}$ window), strictly exceeding the $15\,\text{s}$ K3s \texttt{metrics-server} scraping window to prevent step-function pseudoreplication~\cite{hurlbert_1984}.
+\end{enumerate}
+
+\textbf{Statistical Inference:} Normality is evaluated via the \textbf{Shapiro-Wilk test} ($\alpha = 0.05$). For diagnostic latency ($H_{1,1}$), we report both raw ($T_{\text{conv}}$) and accuracy-penalized ($MTTDiag_{\text{pen}}$) one-tailed non-parametric \textbf{Mann-Whitney $U$ tests}, paired \textbf{Wilcoxon Signed-Rank tests} on matched trials, \textbf{Vargha-Delaney $\hat{A}_{12}$} and \textbf{Cliff's Delta ($\delta$)} effect sizes, and \textbf{Kaplan-Meier survival analysis} (where misattributions $Acc=0$ and timeouts are treated as right-censored observations) with the \textbf{Log-Rank ($\chi^2$) test}. For binary accuracy $Acc$ ($H_{1,2}$), we apply \textbf{Fisher's Exact Test} and \textbf{McNemar's Paired Test}, adjusting pairwise comparisons across the three diagnostic treatments via the \textbf{Holm-Bonferroni correction} ($\alpha_{\text{adj}} = \alpha / 3 = 0.0167$). For bounded control-plane overhead ($H_{1,3}$), we apply one-tailed \textbf{One-Sample Wilcoxon / $t$-tests} against $\theta_{\text{CPU}} = 15\%$ and $\theta_{\text{RAM}} = 30\%$.
+
+
+\section{Closed-Loop Diagnostic Chaos-Observability Architecture}
+\label{sec:architecture}
+
+Figure~\ref{fig:chaos_obs_arch} illustrates the closed-loop diagnostic architecture integrating declarative Chaos Engineering (Chaos Mesh) with the PANOPTES multimodal observability pipeline (closing the loop at automated root-cause localization; autonomous remediation is left to future work). Telemetry emitted across the Kubernetes cluster is ingested via the OpenTelemetry Collector using the OpenTelemetry Protocol (OTLP) and routed to three specialized backends: \textbf{Prometheus} (container \texttt{cgroup} CPU/memory metrics, pod restart counters, and span metrics), \textbf{Grafana Loki} (structured container log streams), and \textbf{Grafana Tempo} (distributed trace spans).
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=0.42cm and 0.2cm,
+    font=\sffamily\scriptsize,
+    basebox/.style={draw, rounded corners=2pt, align=center, minimum height=0.62cm, inner sep=3pt},
+    widebox/.style={basebox, text width=7.5cm, minimum width=7.7cm},
+    chaos/.style={widebox, fill=red!10, draw=red!60!black, thick},
+    sut/.style={widebox, fill=blue!8, draw=blue!60!black},
+    otel/.style={widebox, fill=orange!12, draw=orange!70!black, thick},
+    store/.style={basebox, text width=2.28cm, minimum width=2.38cm, fill=teal!10, draw=teal!70!black},
+    rca/.style={widebox, fill=purple!10, draw=purple!70!black, thick},
+    arrow/.style={-{Stealth[scale=0.8]}, thick, draw=black!75}
+]
+    % Chaos Layer
+    \node[chaos] (chaos) {\textbf{Chaos Engineering Controller (Chaos Mesh v2.6.3 CRDs, $N=30$)}\\\texttt{NetworkChaos} ($2000\,\text{ms}$) $\;|\;$ \texttt{PodChaos} (\texttt{pod-kill}) $\;|\;$ \texttt{StressChaos} (\texttt{cpu-stress})};
+
+    % SUT Layer
+    \node[sut, below=0.42cm of chaos] (sut) {\textbf{Kubernetes SUT: CNCF OpenTelemetry Astronomy Shop (\texttt{otel-demo})}\\\texttt{frontend-proxy} $\rightarrow$ \texttt{frontend} $\rightarrow$ \texttt{checkout} $\rightarrow$ $\mathcal{P}_{\text{target}} = \{\texttt{cart}, \texttt{currency}, \texttt{payment}, \texttt{shipping}\}$};
+
+    % Collector Layer
+    \node[otel, below=0.42cm of sut] (collector) {\textbf{Unified Telemetry Collection \& Routing Tier}\\OpenTelemetry Collector (OTLP gRPC/HTTP) + Kubelet \texttt{cgroups} / \texttt{kube-state-metrics} + Promtail};
+
+    % Storage Backends
+    \node[store, below=0.42cm of collector] (loki) {\textbf{Grafana Loki}\\LogQL Exception \& \texttt{SIGTERM} Streams};
+    \node[store, left=0.18cm of loki] (prom) {\textbf{Prometheus}\\PromQL \texttt{cgroup} CPU \& Pod Reset Deltas};
+    \node[store, right=0.18cm of loki] (tempo) {\textbf{Grafana Tempo}\\OTLP Distributed Trace Graphs};
+
+    % RCA Engine Layer
+    \node[rca, below=0.42cm of loki] (rca) {\textbf{PANOPTES Multimodal Correlated RCA Engine (Scenario 4b — Blind HTTP Polling)}\\(1) PromQL Saturation/Reset $\oplus$ (2) LogQL Signatures $\oplus$ (3) Tempo Self-Time ($T_{\text{self}} = T_{\text{span}} - \sum T_{\text{children}}$)};
+
+    % Arrows
+    \draw[arrow, red!70!black] (chaos) -- node[right, font=\sffamily\tiny] {Injects Fault at $T_0$} (sut);
+    \draw[arrow] (sut) -- node[right, font=\sffamily\tiny] {Emits Metrics, Logs, Traces} (collector);
+    \draw[arrow] (collector.south) -| (prom.north);
+    \draw[arrow] (collector.south) -- (loki.north);
+    \draw[arrow] (collector.south) -| (tempo.north);
+    \draw[arrow] (prom.south) |- ([yshift=0.14cm]rca.north) -- (rca.north);
+    \draw[arrow] (loki.south) -- (rca.north);
+    \draw[arrow] (tempo.south) |- ([yshift=0.14cm]rca.north) -- (rca.north);
+\end{tikzpicture}
+\caption{Closed-loop diagnostic architecture coupling Chaos Mesh fault injection with PANOPTES multimodal telemetry.}
+\label{fig:chaos_obs_arch}
+\end{figure}
+
+\subsection{Naive Monomodal Trace Analysis and the Cascading Span Bias (Scenario 4a — OMM Level 3)}
+A widespread pitfall in initial observability deployments (OMM Level 3) is relying on \textbf{Naive Monomodal Trace Analysis} (evaluated in Scenario~4a), where automated scripts or operators query distributed tracing backends (e.g., Grafana Tempo or Jaeger) and rank spans by their total inclusive duration $T_{\text{span}}(u)$ or top-level HTTP error status codes. During microservice chaos experiments, this heuristic suffers from what we formalize as the \textbf{Cascading Span Bias}. In synchronous HTTP/gRPC call graphs, an ingress gateway (\texttt{frontend-proxy}) invokes an upstream orchestrator (\texttt{frontend} or \texttt{checkout}), which sequentially or concurrently invokes leaf microservices ($\mathcal{P}_{\text{target}}$). Because a parent span remains open until all synchronous child spans complete, its total inclusive duration $T_{\text{span}}(u)$ satisfies:
+\begin{equation}
+    T_{\text{span}}(u) \ge \sum_{v \in \text{children}(u)} T_{\text{span}}(v)
+\end{equation}
+When a \texttt{NetworkChaos} delay ($\Delta d = 2000\,\text{ms}$) is injected into a leaf service $v^* \in \mathcal{P}_{\text{target}}$, the perturbation inflates not only $T_{\text{span}}(v^*)$ but also every ancestor span along the call path up to the ingress root. Consequently, any naive monomodal heuristic that ranks spans by maximum inclusive duration ($T_{\text{span}}$) or top-level timeout errors inevitably misattributes the root cause to upstream ingress components (\texttt{frontend-proxy} or \texttt{frontend}). Furthermore, during non-network perturbations (\texttt{cpu-stress} or \texttt{pod-kill}), background services experiencing routine garbage-collection pauses (e.g., JVM pauses in the \texttt{ad} service) appear as false-positive latency outliers when trace spans are inspected in isolation without cross-validating container metrics or logs.
+
+\subsection{Intra-Pillar Self-Time Decomposition and Cross-Pillar Multimodal Correlation (Scenario 4b — OMM Level 4)}
+To overcome both the Cascading Span Bias and single-pillar blindness across process-visible and process-invisible chaos faults, the PANOPTES RCA engine (Scenario~4b) combines two complementary mechanisms strictly over observability HTTP APIs (without \texttt{kubectl} CLI access). For construct transparency, we explicitly distinguish between the \textit{intra-pillar algorithmic refinement} applied within the distributed tracing graph and the \textit{cross-pillar multimodal correlation} across metrics and logs:
+\begin{enumerate}
+    \item \textbf{Intra-Pillar Trace Refinement — Exclusive Span Self-Time Decomposition and L4/L7 Peer Attribution:} For every trace $G = (V, E)$ retrieved from Grafana Tempo within $[T_0 - 2\,\text{s},\allowbreak T_{\text{now}}]$, the engine replaces inclusive duration ranking ($T_{\text{span}}$) with \textit{exclusive self-time} $T_{\text{self}}(u)$ for each span $u \in V$ by subtracting child execution intervals:
+    \begin{equation}
+        T_{\text{self}}(u) = T_{\text{span}}(u) - \sum_{v \in \text{children}(u)} T_{\text{span}}(v)
+    \end{equation}
+    When egress network delay is injected via Linux \texttt{tc-netem} (\texttt{direction: to}), client-side RPC spans targeting a delayed downstream peer exhibit high exclusive self-time or transport timeouts; the engine resolves OTLP L4/L7 peer attributes (\texttt{rpc.\allowbreak service}, \texttt{net.\allowbreak peer.\allowbreak name}, \texttt{server.\allowbreak address}) to attribute the anomaly directly to the downstream leaf service rather than the upstream caller. Note that this step operates purely on trace data from Grafana Tempo—meaning that for pure latency faults (\texttt{network-delay}), eliminating the Cascading Span Bias stems from topology-aware trace decomposition ($T_{\text{self}}$) rather than external pillars.
+    \item \textbf{Pillar-Specialized Multimodal Verification and Arbitration (Metrics + Logs + Traces):} Because distributed traces alone cannot reliably distinguish compute throttling or abrupt container death from routine runtime pauses (such as JVM garbage collection), each $4\,\text{s}$ polling cycle evaluates three orthogonal diagnostic pathways via priority arbitration rather than requiring simultaneous co-occurrence across all pillars on every trial: (i) \texttt{LOKI\_\allowbreak LOG\_\allowbreak SIGNATURE}, querying Grafana Loki via LogQL for instantaneous termination signals (\texttt{SIGTERM}, socket resets, panic stack traces) emitted prior to container destruction; (ii) \texttt{PROMETHEUS\_\allowbreak METRIC\_\allowbreak SATURATION}, querying Prometheus via PromQL for container \texttt{cgroup} CPU rate surges ($\Delta_{\text{CPU}}$ over pre-$T_0$ baselines) and \texttt{kube\_\allowbreak pod\_\allowbreak start\_\allowbreak time} / restart-counter deltas (serving both as primary detector for compute saturation and fallback for silent container exits); and (iii) \texttt{TEMPO\_\allowbreak SELF\_\allowbreak TIME}, aggregating exclusive span self-time votes across post-$T_0$ traces.
+\end{enumerate}
+
+
+\section{Empirical Results}
+\label{sec:results}
+
+This section reports the empirical results obtained across our experimental campaigns, structured around our three Research Questions (RQ01--RQ03). Table~\ref{tab:global_diagnostic_results} summarizes the global diagnostic performance across Scenario~3 (Vanilla CLI Baseline), Scenario~3-Stratified (Replicated Vanilla CLI), Scenario~4a (Naive Monomodal Trace RCA), and Scenario~4b (PANOPTES Multimodal RCA), while Table~\ref{tab:stratified_fault_results} provides the stratified breakdown by injected fault class and target microservice.
+
+\begin{table}[!htbp]
+\centering
+\tiny
+\setlength{\tabcolsep}{2pt}
+\renewcommand{\arraystretch}{1.15}
+\caption{Global Diagnostic Performance Across Experimental Regimes Over $N=30$ Paired Chaos Mesh Trials (\texttt{RANDOM\_SEED = 42})}
+\label{tab:global_diagnostic_results}
+\begin{tabularx}{\textwidth}{@{}Y C{1.15cm} C{1.20cm} C{1.15cm} C{1.45cm} C{1.90cm} C{1.35cm}@{}}
+\toprule
+\textbf{Regime (OMM Level)} & \textbf{Success ($Acc=1$)} & \textbf{Misattrib. ($Acc=0$)} & \textbf{Censored ($300\,\text{s}$)} & \textbf{Penalized Med.\ (IQR)} & \textbf{Penalized Mean $\pm$ SD (Raw)} & \textbf{Resolved Med.\ / TTFA} \\
+\midrule
+\textbf{S3: Vanilla CLI (L2)} & $6/30$ (20.00\%) & $0/30$ (0.00\%) & $24/30$ (80.00\%) & $300.00\,\text{s}$ ($0.00\,\text{s}$) & $242.42 \pm 117.18\,\text{s}$ ($242.42\,\text{s}$) & $8.94\,\text{s}$ ($n=6$) \\
+\textbf{S3-Strat: Repl.\ CLI (L2)} & $7/30$ (23.33\%) & $1/30$ (3.33\%) & $22/30$ (73.33\%) & $300.00\,\text{s}$ ($0.00\,\text{s}$) & $233.20 \pm 123.33\,\text{s}$ ($224.12\,\text{s}$) & $5.49\,\text{s}$ ($n=7$) \\
+\textbf{S4a: Naive Trace (L3)} & $0/30$ (0.00\%) & $30/30$ (100.00\%) & $0/30$ (0.00\%) & $300.00\,\text{s}$ ($0.00\,\text{s}$) & $300.00 \pm 0.00\,\text{s}$ ($24.43\,\text{s}^*$) & $18.66\,\text{s}^*$ (TTFA, $n=0$) \\
+\textbf{S4b: PANOPTES (L4)} & \textbf{25/30} (\textbf{83.33\%}) & $1/30$ (3.33\%) & $4/30$ (13.33\%) & \textbf{17.27\,s} ($17.08\,\text{s}$) & \textbf{63.20 $\pm$ 108.06\,s} ($54.52\,\text{s}$) & \textbf{16.85\,s} ($n=25$) \\
+\bottomrule
+\end{tabularx}
+\par\smallskip\noindent\parbox{\textwidth}{\tiny $^*$In Scenario 4a, all $30/30$ trials converged onto incorrect services ($Acc=0$); thus raw convergence ($18.66\,\text{s}$ median, $24.43\,\text{s}$ mean) represents \textit{Time to False Alert (TTFA)}, whereas penalized $MTTDiag_{\text{pen}} = 300.00\,\text{s}$.}
+\end{table}
+
+\subsection{RQ01: Diagnostic Efficiency and Survival Analysis ($MTTDiag$)}
+Shapiro-Wilk tests confirmed that diagnostic latency distributions strongly violate normality in Scenario~3 ($W = 0.500$, $p = 5.15 \times 10^{-9}$), Scenario~4b ($W = 0.496$, $p = 4.71 \times 10^{-9}$), and their paired trial differences ($W = 0.625$, $p = 2.37 \times 10^{-7}$) due to right-censoring at $300\,\text{s}$ when native CLI inspection fails to resolve faults.
+
+To avoid contaminating diagnostic latency with premature false positives ($Acc = 0$), Table~\ref{tab:global_diagnostic_results} explicitly separates \textit{accuracy-penalized diagnostic latency} ($MTTDiag_{\text{pen}}$, where any misattributed trial is penalized at the $300.00\,\text{s}$ ceiling) from \textit{raw convergence time} ($T_{\text{conv}}$). In Scenario~4a (Naive Monomodal Trace RCA), the algorithm converged at a raw median of $18.66\,\text{s}$ ($\text{IQR} = 7.11\,\text{s}$), but because $100\%$ ($30/30$) of its attributions were erroneous, this figure represents \textbf{Time to False Alert (TTFA)} rather than valid root-cause localization, yielding an accuracy-penalized median $MTTDiag_{\text{pen}}$ of $300.00\,\text{s}$. Conversely, the PANOPTES multimodal architecture (Scenario~4b) reduced median diagnostic latency from $300.00\,\text{s}$ ($\text{IQR} = 0.00\,\text{s}$) in Scenario~3 to \textbf{17.27\,s} ($\text{IQR} = 17.08\,\text{s}$) under both raw and accuracy-penalized definitions (and achieved a median of \textbf{16.85\,s} across the $n=25$ verified diagnoses)—a \textbf{94.24\%} reduction in median $MTTDiag$ (with accuracy-penalized mean reduced by $73.93\%$ from $242.42\,\text{s}$ to $63.20\,\text{s}$, and raw mean reduced by $77.51\%$ to $54.52\,\text{s}$). Non-parametric hypothesis testing confirms that this reduction is highly statistically significant regardless of whether trial~12 (the single misattribution in S4b) is evaluated at its raw convergence ($39.64\,\text{s}$) or penalized at $300.00\,\text{s}$:
+\begin{itemize}
+    \item \textbf{Mann-Whitney $U$ and Paired Wilcoxon Tests:} Under accuracy-penalized latency ($MTTDiag_{\text{pen}}$), the one-tailed Mann-Whitney $U$ test comparing Scenario~4b against Scenario~3 yielded $U = 177.0$, $\mathbf{p = 9.46 \times 10^{-6}}$, and the paired Wilcoxon Signed-Rank test across the $N=30$ matched blocks yielded $W = 43.0$, $\mathbf{p = 1.35 \times 10^{-4}}$. Using raw convergence latency ($T_{\text{conv}}$), Mann-Whitney yielded $U = 165.0$, $\mathbf{p = 4.55 \times 10^{-6}}$, and paired Wilcoxon yielded $W = 27.0$, $\mathbf{p = 3.06 \times 10^{-5}}$ (and $U = 186.0$, $p = 2.39 \times 10^{-5}$; paired Wilcoxon $W = 39.0$, $p = 1.66 \times 10^{-4}$ against Scenario~3-Stratified).
+    \item \textbf{Non-Parametric Effect Size:} Globally across all $30$ trials, PANOPTES achieved a Vargha-Delaney stochastic superiority of $\mathbf{\hat{A}_{12} = 0.8167}$ (81.67\% probability of faster root-cause convergence; $\hat{A}_{12} = 0.8033$ under penalized $MTTDiag_{\text{pen}}$) and Cliff's Delta $\mathbf{\delta = -0.6333}$ ($\delta = -0.6067$ penalized), substantially exceeding the canonical threshold for a \textbf{Large Effect Size} ($\hat{A}_{12} \ge 0.71$, $|\delta| \ge 0.474$). Stratified by fault class (Table~\ref{tab:stratified_fault_results}), the effect size reached the theoretical maximum on \texttt{cpu-stress} ($\hat{A}_{12} = 1.000$, $\delta = -1.000$) and was similarly large on \texttt{pod-kill} ($\hat{A}_{12} = 0.852$, $\delta = -0.704$).
+    \item \textbf{Kaplan-Meier Survival Analysis:} Treating verified root-cause localization ($Acc=1$) as the terminal event and right-censored timeouts or misattributions ($Acc=0$) as right-censored observations (Fig.~\ref{fig:kaplan_meier}, where S4a remains flat at $P(T > t) = 1.0$), a formal Log-Rank test confirmed a highly significant acceleration in diagnostic survival convergence between Scenario~4b and Scenario~3 ($\mathbf{\chi^2 = 23.36}$, $\mathbf{p = 1.34 \times 10^{-6}}$) as well as Scenario~3-Stratified ($\mathbf{\chi^2 = 20.96}$, $\mathbf{p = 4.69 \times 10^{-6}}$). Thus, null hypothesis $H_{0,1}$ is decisively rejected in favor of $H_{1,1}$.
+\end{itemize}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.96\columnwidth]{figures/kaplan_meier_survival_curve.png}
+\caption{Kaplan-Meier survival curves comparing the probability of an injected fault remaining undiagnosed ($P(T > t)$) across the $300\,\text{s}$ operational window (misattributions $Acc=0$ are right-censored).}
+\label{fig:kaplan_meier}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering
+\tiny
+\setlength{\tabcolsep}{2pt}
+\renewcommand{\arraystretch}{1.15}
+\caption{Stratified Diagnostic Accuracy ($Acc$) and Median Latency by Chaos Fault Class and Target Microservice Locus ($N=30$)}
+\label{tab:stratified_fault_results}
+\begin{tabularx}{\textwidth}{@{}L{1.05cm} L{1.65cm} C{1.50cm} C{1.50cm} C{1.40cm} C{1.70cm} Y@{}}
+\toprule
+\textbf{Stratification} & \textbf{Stratum ($n$)} & \textbf{S3: Vanilla CLI} & \textbf{S3-Strat: Replicated} & \textbf{S4a: Naive Trace ($T_{\text{span}}$)} & \textbf{S4b: PANOPTES Multimodal} & \textbf{Effect Size S4b vs.\ S3 ($\hat{A}_{12}$ / $\delta$)} \\
+\midrule
+\textbf{By Chaos} & \texttt{cpu-stress} ($n=11$) & $0/11$ (0.0\%, med $300.0\,\text{s}$) & $0/11$ (0.0\%, med $300.0\,\text{s}$) & $0/11$ (0.0\%, TTFA $18.7\,\text{s}$) & \textbf{11/11} (\textbf{100.0\%}, med \textbf{17.26\,s}) & $\hat{A}_{12} = 1.000$ / $\delta = -1.000$ (Large) \\
+\textbf{Fault Class} & \texttt{pod-kill} ($n=9$) & $3/9$ (33.3\%, med $300.0\,\text{s}$) & $4/9$ (44.4\%, med $27.7\,\text{s}$) & $0/9$ (0.0\%, TTFA $20.1\,\text{s}$) & \textbf{9/9} (\textbf{100.0\%}, med \textbf{3.16\,s}) & $\hat{A}_{12} = 0.852$ / $\delta = -0.704$ (Large) \\
+& \texttt{network-delay} ($n=10$) & $3/10$ (30.0\%, med $300.0\,\text{s}$) & $3/10$ (30.0\%, med $300.0\,\text{s}$) & $0/10$ (0.0\%, TTFA $17.8\,\text{s}$) & \textbf{5/10} (\textbf{50.0\%}, med \textbf{37.70\,s}$^*$) & $\hat{A}_{12} = 0.590$ / $\delta = -0.180$ (Small) \\
+\midrule
+\textbf{By Target} & \texttt{cart} ($n=8$) & $3/8$ (37.5\%) & $3/8$ (37.5\%) & $0/8$ (0.0\%) & \textbf{8/8} (\textbf{100.0\%}) & PromQL + Loki + Tempo ($T_{\text{self}}$) \\
+\textbf{Service} & \texttt{currency} ($n=7$) & $0/7$ (0.0\%) & $0/7$ (0.0\%) & $0/7$ (0.0\%) & \textbf{7/7} (\textbf{100.0\%}) & PromQL + Loki + Tempo ($T_{\text{self}}$) \\
+& \texttt{payment} ($n=7$) & $0/7$ (0.0\%) & $0/7$ (0.0\%) & $0/7$ (0.0\%) & \textbf{5/7} (\textbf{71.4\%}) & PromQL ($5/5$ CPU + Kill) \\
+& \texttt{shipping} ($n=8$) & $3/8$ (37.5\%) & $4/8$ (50.0\%) & $0/8$ (0.0\%) & \textbf{5/8} (\textbf{62.5\%}) & PromQL + Loki ($5/5$ CPU + Kill) \\
+\bottomrule
+\end{tabularx}
+\par\smallskip\noindent\parbox{\textwidth}{\tiny $^*$Raw convergence median across all $n=10$ \texttt{network-delay} trials (including $1$ misattribution at $39.64\,\text{s}$); resolved-only median ($n=5$) is $23.67\,\text{s}$, and accuracy-penalized median is $167.88\,\text{s}$.}
+\end{table}
+
+\subsection{RQ02: Diagnostic Accuracy and Mitigation of Cascading Span Bias ($Acc$)}
+Comparing Scenario~3, Scenario~4a, and Scenario~4b in Tables~\ref{tab:global_diagnostic_results} and~\ref{tab:stratified_fault_results} (and Fig.~\ref{fig:accuracy_comparison}) reveals two major empirical findings regarding observability maturity under chaos engineering:
+
+\textbf{1. Empirical Verification of the Cascading Span Bias in Naive Trace Analysis (Scenario~4a — $0/30 = 0.00\%$ Accuracy):} Although naive monomodal trace analysis using inclusive span duration ranking ($T_{\text{span}}$, Scenario~4a) emitted alerts rapidly (median $\text{TTFA} = 18.66\,\text{s}$), it achieved \textbf{0.00\%} root-cause accuracy, misattributing all $30$ trials to upstream callers or background services: \texttt{ad} ($11$ trials), \texttt{frontend-proxy} ($9$ trials), \texttt{frontend-web} ($6$ trials), \texttt{recommendation} ($3$ trials), and \texttt{frontend} ($1$ trial). During \texttt{network-delay} injections, parent spans at the ingress layer (\texttt{frontend-proxy} and \texttt{frontend-web}) absorbed the $2000\,\text{ms}$ downstream delay of leaf services, causing inclusive duration ranking to systematically blame the ingress gateway. During \texttt{cpu-stress} and \texttt{pod-kill} trials, routine JVM garbage-collection pauses in the \texttt{ad} service acted as false-positive attractors in the absence of container metric and log cross-validation.
+
+\textbf{2. Decoupling Intra-Pillar Self-Time Decomposition from Cross-Pillar Multimodal Superiority (Scenario~4b — $25/30 = 83.33\%$ Accuracy):} While native CLI inspection resolved only $20.00\%$ ($6/30$ in S3) to $23.33\%$ ($7/30$ in S3-Strat)—failing completely ($0/11$) on process-invisible \texttt{cpu-stress} due to $15\,\text{s}$ \texttt{metrics-server} lag and missing $6/9$ \texttt{pod-kill} trials when ephemeral container logs vanished upon pod destruction—PANOPTES (Scenario~4b) achieved \textbf{83.33\%} global accuracy ($25/30$) through the complementary action of cross-pillar correlation and intra-trace self-time decomposition:
+\begin{itemize}
+    \item \textit{Compute Saturation via Cross-Pillar Metrics (\texttt{cpu-stress} — \textbf{11/11 = 100.0\%}, median $17.26\,\text{s}$):} Isolated with $100\%$ precision via PromQL \texttt{cgroup} CPU rate surge detection ($\Delta_{\text{CPU}} \in [+166.7,\allowbreak +1457.8]\,\text{mCPU}$), overcoming the background JVM garbage-collection noise that misled trace-only analysis.
+    \item \textit{Pod Termination via Cross-Pillar Logs and Metrics (\texttt{pod-kill} — \textbf{9/9 = 100.0\%}, median $3.16\,\text{s}$):} Seven trials converged in $3.04\text{--}7.44\,\text{s}$ via Loki LogQL capture of pre-destruction \texttt{SIGTERM} / socket shutdown events, while two silent-exit trials on \texttt{payment} were caught in $11.70\text{--}11.77\,\text{s}$ via Prometheus \texttt{kube\_\allowbreak pod\_\allowbreak start\_\allowbreak time} reset correlation.
+    \item \textit{Network Degradation via Intra-Pillar Trace Self-Time (\texttt{network-delay} — \textbf{5/10 = 50.0\%}, raw median $37.70\,\text{s}$, resolved-only median $23.67\,\text{s}$):} Replacing inclusive duration ($T_{\text{span}}$) with exclusive span self-time decomposition ($T_{\text{self}}$) and L4/L7 peer attribution (\texttt{net.peer.name}, \texttt{rpc.service}) within Grafana Tempo achieved $100\%$ accuracy on high-traffic services (\texttt{cart}: $3/3$ with $T_{\text{self}} \approx 1981\text{--}2035\,\text{ms}$; \texttt{currency}: $2/2$ with $T_{\text{self}} \approx 2075\text{--}2138\,\text{ms}$), completely eliminating upstream ingress misattribution using trace topology data alone. The $4$ right-censored timeouts and $1$ background misattribution occurred on lower-frequency checkout paths (\texttt{payment} and \texttt{shipping}) when synthetic Locust traffic generated insufficient post-$T_0$ trace samples within the $180\,\text{s}$ perturbation window.
+\end{itemize}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.96\columnwidth]{figures/final_accuracy_comparison.png}
+\caption{Comparative root-cause diagnostic accuracy ($Acc$) across Scenario 3, Scenario 3-Stratified, Scenario 4a (Naive Monomodal Trace), and Scenario 4b (PANOPTES Multimodal) over $N=30$ paired trials.}
+\label{fig:accuracy_comparison}
+\end{figure}
+
+Contingency inference confirms Hypothesis $H_{1,2}$ with extreme statistical significance even after applying the \textbf{Holm-Bonferroni multiple-testing correction} across the three diagnostic regimes ($\alpha_{\text{adj}} = \alpha / 3 = 0.0167$): \textbf{Fisher's Exact Test} comparing Scenario~4b ($25/30$) against Scenario~3 ($6/30$) yields Odds Ratio $= 20.00$, $\mathbf{p = 7.74 \times 10^{-7} \ll 0.0167}$ (and $p = 3.55 \times 10^{-6}$ vs.\ S3-Strat; $p = 8.87 \times 10^{-12} \ll 0.0167$ vs.\ S4a). Likewise, \textbf{McNemar's Paired Test} across matched blocks ($b = 22$ trials won by PANOPTES vs.\ $c = 3$ won by Vanilla CLI in S4b vs.\ S3; $b = 25$ vs.\ $c = 0$ in S4b vs.\ S4a) yields exact binomial $\mathbf{p = 7.83 \times 10^{-5} \ll 0.0167}$ and $\mathbf{p = 5.96 \times 10^{-8} \ll 0.0167}$, respectively, decisively rejecting $H_{0,2}$.
+
+\begin{table}[!htbp]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\renewcommand{\arraystretch}{1.12}
+\caption{Steady-State Resource Consumption Comparison (Scenarios 1 and 2, $N=30$ Independent Samples at $\Delta t = 16\,\text{s}$)}
+\label{tab:overhead_results}
+\begin{tabularx}{\columnwidth}{X c c c c}
+\toprule
+\textbf{Dimension} & \multicolumn{2}{c}{\textbf{CPU (mCPU)}} & \multicolumn{2}{c}{\textbf{Memory RSS (MiB)}} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5}
+& \textbf{Mean $\pm$ SD} & \textbf{Med (IQR)} & \textbf{Mean $\pm$ SD} & \textbf{Med (IQR)} \\
+\midrule
+\textbf{S1: Base ($R_{\text{S1}}$)} & $749.9 \pm 66.5$ & $749.0$ ($62.3$) & $2193.1 \pm 24.4$ & $2194.5$ ($32.8$) \\
+\textbf{S2: Work ($R_{\text{work}}$)} & $1994.4 \pm 100.5$ & $1993.5$ ($90.5$) & $2518.2 \pm 20.7$ & $2516.5$ ($21.8$) \\
+\textbf{S2: Obs.\ ($R_{\text{obs}}$)} & $189.5 \pm 43.5$ & $173.0$ ($25.5$) & $3235.7 \pm 140.5$ & $3230.0$ ($239.3$) \\
+\textbf{S2: Total ($R_{\text{S2}}$)} & $2183.9 \pm 114.7$ & $2188.0$ ($106.0$) & $5753.9 \pm 139.6$ & $5765.0$ ($233.8$) \\
+\midrule
+\textbf{Control-Plane Tax} & \multicolumn{2}{c}{\textbf{9.51\% $\pm$ 2.14\%} of $R_{\text{work}}^{\text{CPU}}$} & \multicolumn{2}{c}{\textbf{26.33\% $\pm$ 1.14\%} of $12\,\text{GiB}$} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{RQ03: Steady-State Instrumentation and Control-Plane Overhead ($\Delta_{\text{CPU}}, \tau_{\text{CPU}}, \tau_{\text{RAM}}$)}
+Table~\ref{tab:overhead_results} presents the steady-state resource consumption profiled across Scenario~1 and Scenario~2 over $N=30$ anti-pseudoreplicated observations ($\Delta t = 16\,\text{s}$). Consistent with our hypothesis formulation in Section~\ref{sec:methodology}, we disaggregate the total cluster delta ($\Delta_{\text{CPU}}^{\text{total}} = R_{\text{S2}}^{\text{CPU}} - R_{\text{S1}}^{\text{CPU}} = 1{,}434.0\,\text{mCPU}$, or $+191.2\%$ relative to the uninstrumented baseline $R_{\text{S1}}$) into two distinct physical sources:
+\begin{enumerate}
+    \item \textbf{Application-Level OTLP SDK Probe Effect ($\Delta_{\text{SDK}}$):} Activating continuous, unsampled OpenTelemetry SDK trace context propagation and span serialization across the polyglot microservices increased workload CPU consumption from $R_{\text{S1}}^{\text{CPU}} = 749.90 \pm 66.52\,\text{mCPU}$ to $R_{\text{work}}^{\text{CPU}} = 1{,}994.43 \pm 100.50\,\text{mCPU}$ ($\Delta_{\text{SDK}}^{\text{CPU}} = +1{,}244.53\,\text{mCPU}$, $+166.0\%$) and workload memory from $2{,}193.1\,\text{MiB}$ to $2{,}518.2\,\text{MiB}$ ($+325.1\,\text{MiB}$, $+14.8\%$).
+    \item \textbf{Dedicated Observability Control-Plane Footprint ($R_{\text{obs}}$, Testing $H_{1,3}$):} The PANOPTES observability backend pods (OpenTelemetry Collector, Prometheus, Loki, Tempo, and Grafana) consumed $R_{\text{obs}}^{\text{CPU}} = 189.47 \pm 43.51\,\text{mCPU}$ (median $173.00\,\text{mCPU}$, corresponding to $25.27\%$ of the uninstrumented workload $R_{\text{S1}}^{\text{CPU}}$, or \textbf{9.51\% $\pm$ 2.14\%} of the instrumented workload $R_{\text{work}}^{\text{CPU}}$, median \textbf{8.83\%}) and $R_{\text{obs}}^{\text{RAM}} = 3{,}235.73 \pm 140.52\,\text{MiB}$ of resident memory (\textbf{26.33\% $\pm$ 1.14\%} of the $12\,\text{GiB}$ cluster capacity, median \textbf{26.29\%}).
+    \item \textbf{Multi-Deployment Overhead Replications ($k = 5$ Fresh Clusters):} To quantify deployment-to-deployment variance, we repeated Scenarios~1 and~2 across $k=5$ independent cluster deployments. Across replications, total cluster consumption increased by $\Delta_{\text{CPU}}^{\text{total}} = +1{,}058.86 \pm 734.22\,\text{mCPU}$ ($+115.61\% \pm 79.10\%$) and $\Delta_{\text{RAM}}^{\text{total}} = +2{,}975.39 \pm 216.53\,\text{MiB}$ ($+139.17\% \pm 10.84\%$). Relative to the instrumented workload, the dedicated observability control plane averaged $14.48\% \pm 5.99\%$ CPU ($24.20\% \pm 2.67\%$ of uninstrumented S1) and $114.95\% \pm 2.86\%$ of workload RAM. Crucially, when measured against the $8\,\text{GiB}$ RAM of the two schedulable worker nodes (excluding the tainted control-plane node), the control-plane memory footprint averaged \textbf{33.39\% $\pm$ 1.57\%}—slightly exceeding the $30\%$ cluster-wide target when worker capacity alone is the denominator.
+\end{enumerate}
+
+One-tailed one-sample tests on the primary run confirm that the dedicated observability control-plane overhead remains below the $15\%$ workload CPU threshold ($\tau_{\text{CPU}} < 15\%$, $\mathbf{p = 6.52 \times 10^{-9}}$) and the $30\%$ cluster-wide RAM threshold ($\tau_{\text{RAM}} < 30\%$ of $12\,\text{GiB}$, $t = -17.57$, $\mathbf{p = 2.68 \times 10^{-17}}$; Wilcoxon $\mathbf{p = 9.31 \times 10^{-10}}$), while the $k=5$ replications highlight that total SDK + stack CPU inflation ($+115.61\%$ to $+191.2\%$) and worker-only RAM allocation ($33.39\%$) must be budgeted explicitly in resource-constrained clusters.
+
+\subsection{Sensitivity, Out-of-Sample Generalization, and Construct Ablations}
+\label{sec:ablations}
+To address three methodological threats—(i) whether the native CLI baseline was artificially handicapped by omitting active \texttt{kubectl top} polling on CPU saturation, (ii) whether PANOPTES thresholds generalize beyond \texttt{RANDOM\_SEED = 42}, and (iii) whether diagnostic gains stem from intra-trace $T_{\text{self}}$, multi-pillar coverage, or cross-pillar \texttt{trace\_id} correlation—we executed four additional controlled campaigns ($N=30$ trials each), summarized in Table~\ref{tab:ablation_generalization}.
+
+\begin{table}[!htbp]
+\centering
+\tiny
+\setlength{\tabcolsep}{2.2pt}
+\renewcommand{\arraystretch}{1.15}
+\caption{Sensitivity, Out-of-Sample (\texttt{SEED=43}), and Construct Ablation Campaigns ($N=30$ Trials Each)}
+\label{tab:ablation_generalization}
+\begin{tabularx}{\textwidth}{@{}Y C{1.55cm} C{1.45cm} C{1.45cm} C{1.45cm} C{1.45cm} C{1.55cm}@{}}
+\toprule
+\textbf{Campaign (Seed)} & \textbf{Success ($Acc$, 95\% CI)} & \textbf{\texttt{cpu-stress}} & \textbf{\texttt{pod-kill}} & \textbf{\texttt{network-delay}} & \textbf{Raw Med.\ (IQR)} & \textbf{Pen.\ Med.\ (IQR)} \\
+\midrule
+\textbf{S3-Top: CLI + \texttt{top} (42)} & $20/30$ (66.7\%, [48.8, 80.8]) & $8/11$ (72.7\%) & $9/9$ (100\%) & $3/10$ (30.0\%) & $27.13\,\text{s}$ ($36.06$) & $35.89\,\text{s}$ ($296.25$) \\
+\textbf{S3-Top: CLI + \texttt{top} (43)} & $18/30$ (60.0\%, [42.3, 75.4]) & $6/10$ (60.0\%) & $10/10$ (100\%) & $2/10$ (20.0\%) & $12.02\,\text{s}$ ($37.10$) & $24.94\,\text{s}$ ($296.37$) \\
+\textbf{S4a-ST: Trace $T_{\text{self}}$ (42)} & $12/30$ (40.0\%, [24.6, 57.7]) & $3/11$ (27.3\%) & $3/9$ (33.3\%) & $6/10$ (60.0\%) & $40.91\,\text{s}$ ($265.48$) & $300.00\,\text{s}$ ($260.45$) \\
+\textbf{S4b: PANOPTES (43)} & \textbf{24/30} (\textbf{80.0\%}, [62.7, 90.5]) & \textbf{9/10} (90.0\%) & \textbf{10/10} (100\%) & \textbf{5/10} (50.0\%) & $22.38\,\text{s}$ ($26.00$) & $23.26\,\text{s}$ ($23.98$) \\
+\textbf{S4c: Uncorrelated (42)} & \textbf{26/30} (\textbf{86.67\%}, [70.3, 94.7]) & \textbf{10/11} (90.9\%) & \textbf{9/9} (100\%) & \textbf{7/10} (70.0\%) & $19.53\,\text{s}$ ($16.70$) & $21.52\,\text{s}$ ($22.72$) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{Upgraded CLI Baseline (\texttt{S3-Top}) and Out-of-Sample Generalization (\texttt{SEED=43}):} Enabling \texttt{kubectl top} polling substantially improved the Vanilla CLI baseline to $20/30$ ($66.67\%$, \texttt{SEED=42}) and $18/30$ ($60.00\%$, \texttt{SEED=43}). Nevertheless, PANOPTES outperformed \texttt{S3-Top} on both seeds ($25/30 = 83.33\%$ on \texttt{SEED=42}, paired Wilcoxon $p = 1.47 \times 10^{-3}$ on $MTTDiag_{\text{pen}}$; $24/30 = 80.00\%$ on \texttt{SEED=43}). Pooling all $N=60$ paired trials across both seeds confirms a statistically significant accuracy and latency advantage for PANOPTES ($49/60 = 81.67\%$ vs.\ $38/60 = 63.33\%$; Fisher two-sided $p = 0.040$, McNemar $b=13, c=2, p = 7.39 \times 10^{-3}$, paired Wilcoxon $p = 4.46 \times 10^{-3}$, Log-Rank $\chi^2 = 4.30, p = 0.0381$).
+    \item \textbf{Isolating Intra-Trace $T_{\text{self}}$ (\texttt{S4a-SelfTime}):} Equipping monomodal tracing with exclusive span self-time decomposition ($T_{\text{self}}$) without metrics or logs raised accuracy from $0/30$ ($0.00\%$) to $12/30$ ($40.00\%$), driven by \texttt{network-delay} rising from $0/10$ to $6/10$ ($60.0\%$). However, PANOPTES (\texttt{S4b}, $25/30 = 83.33\%$) remained vastly superior to \texttt{S4a-SelfTime} (Fisher $p = 1.19 \times 10^{-3}$, McNemar $p = 9.77 \times 10^{-4}$, Wilcoxon $p = 2.29 \times 10^{-5}$, $\hat{A}_{12} = 0.858$, Log-Rank $\chi^2 = 23.28, p = 1.40 \times 10^{-6}$), proving that PromQL and LogQL are indispensable for \texttt{cpu-stress} and \texttt{pod-kill}.
+    \item \textbf{Multi-Pillar Coverage vs.\ Cross-Pillar Linkage (\texttt{S4c-Uncorrelated}):} Querying Prometheus, Loki, and Tempo ($T_{\text{self}}$) independently without cross-pillar \texttt{trace\_id} linkage achieved $26/30$ ($86.67\%$, penalized median $21.52\,\text{s}$), statistically indistinguishable from \texttt{S4b} ($25/30 = 83.33\%$; Fisher $p = 1.000$, McNemar $p = 1.000$, Log-Rank $p = 0.650$). This empirical ablation confirms that PANOPTES's diagnostic advantage arises from \textit{multi-pillar signal coverage combined with intra-trace $T_{\text{self}}$}, rather than cross-pillar \texttt{trace\_id} correlation.
+\end{itemize}
+
+
+\section{Discussion and Threats to Validity}
+\label{sec:discussion}
+
+This section synthesizes the practical and architectural implications of our experimental results for cloud-native engineering teams and examines the methodological safeguards and limitations regarding conclusion, internal, construct, and external validity.
+
+\subsection{Implications for Cloud-Native Chaos Engineering}
+Our experimental findings yield three actionable insights for architects and SRE teams adopting cloud-native chaos engineering~\cite{rosenthal2020chaos, owotogbe2026tenyears}:
+
+\textbf{1. Disentangling Intra-Trace Self-Time Decomposition from Cross-Pillar Multimodal Correlation:} While prior frameworks~\cite{gurudu2026chaos, beyer2016sre} assume that deploying standard tracing and monitoring tools automatically enables root-cause localization during chaos experiments, our comparison between Scenario~4a ($0.00\%$ accuracy, $18.66\,\text{s}$ median Time to False Alert) and Scenario~4b ($83.33\%$ accuracy, $17.27\,\text{s}$ median $MTTDiag$) demonstrates why naive monomodal heuristics fail and clarifies the distinct diagnostic role of each telemetry mechanism. Specifically, for network perturbations (\texttt{network-delay}), the jump in accuracy from $0.0\%$ to $50.0\%$ ($100\%$ on high-traffic services \texttt{cart} and \texttt{currency}) is achieved by an \textit{intra-pillar algorithmic refinement} within distributed tracing itself: replacing inclusive span duration ranking ($T_{\text{span}}$)—which falls victim to the \textit{Cascading Span Bias}—with exclusive span self-time decomposition ($T_{\text{self}} = T_{\text{span}} - \sum T_{\text{children}}$) and OTLP L4/L7 peer attribution (\texttt{net.peer.name}, \texttt{rpc.service}) in Grafana Tempo. Conversely, for compute saturation (\texttt{cpu-stress}) and abrupt container termination (\texttt{pod-kill}), distributed traces alone are insufficient because routine runtime pauses (such as JVM garbage collection in the \texttt{ad} service) create false-positive trace outliers and terminated pods fail to flush spans. Here, \textit{strict cross-pillar multimodal correlation} (PromQL \texttt{cgroup} CPU/reset deltas + LogQL \texttt{SIGTERM} streams) is what guarantees $100.0\%$ diagnostic accuracy ($11/11$ in \texttt{cpu-stress} and $9/9$ in \texttt{pod-kill}).
+
+\textbf{2. Extending Process-Invisible Fault Diagnosis to Multi-Service Topologies:} Our results corroborate and extend the single-service findings of Movva et al.~\cite{movva2026aidriven} to polyglot microservice topologies. Native Kubernetes CLI primitives (\texttt{kubectl get/\allowbreak logs/\allowbreak top}) failed in $100\%$ ($0/11$) of \texttt{cpu-stress} trials and $70\%$ ($3/10$) of \texttt{network-delay} trials because container processes remained alive (\texttt{Running} state) while performance degraded silently, and failed in $66.7\%$ ($6/9$) of \texttt{pod-kill} trials because ephemeral container stdout buffers were destroyed before CLI log scraping could complete. Centralizing pre-termination log streams in Loki and scraping fine-grained \texttt{cgroup} CPU counters in Prometheus achieved $100\%$ accuracy across both \texttt{pod-kill} ($3.16\,\text{s}$ median $MTTDiag$) and \texttt{cpu-stress} ($17.26\,\text{s}$ median $MTTDiag$).
+
+\textbf{3. Managing the SDK Probe Effect vs.\ Control-Plane Overhead Trade-Off:} Disaggregating steady-state resource overhead revealed a crucial operational distinction: while the dedicated PANOPTES observability control plane consumed only $189.5\,\text{mCPU}$ ($9.51\%$ of the instrumented workload CPU) and $3.23\,\text{GiB}$ RAM ($26.33\%$ of cluster capacity), continuous application-level OTLP SDK instrumentation inflated workload CPU consumption by $+166.0\%$ ($749.9\,\text{mCPU} \allowbreak\rightarrow\allowbreak 1{,}994.4\,\text{mCPU}$, yielding a $+191.2\%$ total cluster CPU delta over the uninstrumented baseline). This empirical finding underscores the synergy between chaos engineering and adaptive or eBPF-based instrumentation~\cite{haghshenas_2023, volpert_2025}: organizations can maintain lightweight kernel-level (eBPF) and Prometheus/Loki telemetry during normal steady-state operation, dynamically activating full-fidelity OTLP trace sampling when chaos experiments or SLO anomalies are triggered.
+
+\subsection{Threats to Validity}
+\label{sec:threats}
+Potential threats to validity were systematically identified and mitigated following Wohlin et al.~\cite{wohlin_2012}:
+
+\textbf{Conclusion Validity:} To prevent unbalanced fault sampling across experimental regimes, we enforced a deterministic, seeded block schedule (\texttt{RANDOM\_SEED = 42}) pairing all $N=30$ trials across Scenarios~3, 4a, and 4b, enabling exact paired non-parametric inference (Wilcoxon Signed-Rank and McNemar's tests) alongside Holm-Bonferroni correction ($\alpha_{\text{adj}} = 0.0167$) for multiple pairwise comparisons. To verify schedule invariance and guard against threshold overfitting, we replicated both the upgraded CLI baseline (\texttt{S3-Top}) and PANOPTES (\texttt{S4b}) under an independent out-of-sample permutation (\texttt{RANDOM\_SEED = 43}), confirming consistent diagnostic superiority across $N=60$ pooled trials. Furthermore, we reported both raw convergence ($T_{\text{conv}}$) and accuracy-penalized diagnostic latency ($MTTDiag_{\text{pen}}$, penalizing misattributions at $300\,\text{s}$) to ensure that false alerts in Scenario~4a do not artificially deflate latency comparisons. In Scenarios~1 and 2, we enforced a strict $\Delta t = 16\,\text{s}$ sampling interval exceeding the $15\,\text{s}$ K3s \texttt{metrics-server} scraping window to eliminate temporal pseudoreplication~\cite{hurlbert_1984} and repeated steady-state profiling across $k=5$ independent cluster deployments.
+
+\textbf{Internal Validity:} To eliminate human experimenter bias and learning effects~\cite{sjoberg_2007}, all fault injections and root-cause diagnoses were executed by automated Python harnesses operating under identical polling cadences ($3\,\text{s}$ initial wait, $4\,\text{s}$ step) with zero ground-truth hints passed to the diagnostic functions. Prior to each trial, residual Chaos Mesh CRDs (and stuck finalizers) were purged, pod readiness was verified, and a $20\,\text{s}$ stabilization cooldown was enforced. Eight non-transactional demo pods in \texttt{otel-demo} v3.1.0 were scaled to zero replicas and host \texttt{fs.\allowbreak inotify.\allowbreak max\_\allowbreak user\_\allowbreak instances} was raised to $8192$ to prevent confounding swap thrashing (\texttt{kswapd0}) on $4\,\text{GiB}$ nodes. A remaining internal validity limitation involves \textit{synthetic traffic sub-sampling on downstream checkout endpoints}: because the default Locust \texttt{loadgenerator} user-behavior profile invokes catalog browsing, \texttt{cart}, and \texttt{currency} endpoints at higher frequency than terminal checkout steps (\texttt{payment} and \texttt{shipping}), $180\,\text{s}$ \texttt{network-delay} perturbations targeting \texttt{payment} and \texttt{shipping} occasionally yielded sparse post-$T_0$ trace spans, accounting for the $4$ right-censored timeouts and $1$ background outlier misattribution observed in Scenario~4b.
+
+\textbf{Construct Validity:} We strictly separated initial symptom detection ($MTTD$) from verified root-cause localization ($MTTDiag$ and $Acc$), and explicitly distinguished Time to False Alert (TTFA) from valid diagnostic convergence. In Scenario~4b, the RCA engine interacted exclusively with Prometheus, Loki, and Tempo HTTP APIs without any \texttt{kubectl} fallback. Moreover, to resolve construct confounding between trace-heuristic refinement ($T_{\text{self}}$), multi-pillar coverage, and cross-pillar linkage, we executed two explicit ablations: \texttt{S4a-SelfTime} ($40.00\%$ accuracy, isolating $T_{\text{self}}$ within monomodal tracing) and \texttt{S4c-Uncorrelated} ($86.67\%$ accuracy, demonstrating that independent multi-pillar querying matches priority-routed PANOPTES without cross-pillar \texttt{trace\_id} correlation). Finally, Chaos Mesh CRDs were bound to explicit pod instances (\texttt{spec.\allowbreak selector.\allowbreak pods}) to prevent collateral perturbation of backing Redis/Valkey caches (\texttt{valkey-cart}).
+
+\textbf{External Validity:} While our experiments were conducted on a single Kubernetes distribution (K3s/K3d) and one benchmark application, the CNCF OpenTelemetry Astronomy Shop provides a realistic polyglot microservice architecture (7 languages, HTTP/gRPC/Kafka), and the three evaluated Chaos Mesh fault strata directly represent $97.42\%$ of real-world open-source chaos configurations~\cite{owotogbe2026chaos}.
+
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+This paper presented a two-phase controlled experiment investigating how observability maturity levels and telemetry instrumentation impact automated root-cause diagnosis during cloud-native Chaos Engineering campaigns on Kubernetes. Through a paired one-factor, three-treatment randomized block design subjecting the polyglot CNCF OpenTelemetry Astronomy Shop benchmark to 30 stratified Chaos Mesh perturbations across network latency, pod termination, and CPU saturation, we empirically demonstrated that injecting chaos without topology-aware, cross-pillar telemetry correlation leads to severe diagnostic failure. Specifically, naive monomodal distributed tracing based on inclusive span duration ranking (OMM Level 3) suffered $100\%$ misattribution ($0/30$ accuracy, emitting false alerts at a median of $18.66\,\text{s}$ and yielding an accuracy-penalized latency of $300.00\,\text{s}$) due to \textit{Cascading Span Bias} and background garbage-collection noise, while native Kubernetes CLI inspection (OMM Level 2) resolved only $20.00\%$ ($6/30$) of faults due to blindness toward process-invisible degradations and ephemeral container log loss.
+
+Conversely, our proposed PANOPTES multimodal architecture (OMM Level 4)—combining PromQL \texttt{cgroup} saturation and restart metrics, LogQL pre-termination exception streams, and Tempo exclusive span self-time decomposition ($T_{\text{self}} = T_{\text{span}} \allowbreak-\allowbreak \sum T_{\text{children}}$)—elevated root-cause localization accuracy to $83.33\%$ ($25/30$, \texttt{SEED=42}) and $80.00\%$ ($24/30$, out-of-sample \texttt{SEED=43}), outperforming even the \texttt{kubectl top}-enabled CLI baseline across $N=60$ pooled trials ($81.67\%$ vs.\ $63.33\%$, McNemar $p = 7.39 \times 10^{-3}$, Wilcoxon $p = 4.46 \times 10^{-3}$). Construct ablations further established that $T_{\text{self}}$ alone lifts monomodal tracing from $0.00\%$ to $40.00\%$ (\texttt{S4a-SelfTime}), while uncorrelated multi-pillar querying (\texttt{S4c}, $86.67\%$) matches priority-routed PANOPTES ($p = 1.000$), proving that diagnostic gains derive from multi-pillar coverage and intra-trace $T_{\text{self}}$ rather than cross-pillar \texttt{trace\_id} linkage. Across $k=5$ independent cluster deployments, the dedicated control plane consumed $14.48\% \pm 5.99\%$ of instrumented workload CPU and $33.39\% \pm 1.57\%$ of worker-node RAM, while total cluster CPU rose by $+115.61\% \pm 79.10\%$ ($+191.2\%$ in the primary run) due to continuous OTLP SDK export. Future work will extend this closed-loop architecture in two directions: (1) integrating zero-code eBPF kernel telemetry (e.g., Beyla/Cilium) to minimize language-runtime SDK observer effects during steady-state operation, and (2) coupling the multimodal RCA output with policy-guarded Reinforcement Learning and Large Language Model (LLM) remediation agents to achieve autonomous self-healing across multi-cloud Kubernetes estates.
+
+\section*{Declarations}
+\begin{itemize}
+    \item \textbf{Funding:} Not applicable.
+    \item \textbf{Conflict of interest/Competing interests:} The authors declare that they have no competing financial or non-financial interests.
+    \item \textbf{Ethics approval and consent to participate:} Not applicable.
+    \item \textbf{Consent for publication:} Not applicable.
+    \item \textbf{Data availability:} All raw experimental datasets (CSV/JSONL) and statistical outputs are available in the replication package at \url{https://anonymous.4open.science/r/multimodal-observability-in-chaos-engineering-paper-60E5/}.
+    \item \textbf{Code availability:} All Infrastructure-as-Code (Ansible/Helm) manifests, Chaos Mesh CRD templates, automated Python RCA agents, and analysis scripts are included in the replication package.
+    \item \textbf{Author contribution:} All authors contributed to the experimental design, execution, statistical analysis, and manuscript preparation.
+    \item \textbf{Use of AI Tools:} Generative AI and Large Language Model (LLM) tools were used solely for minor grammatical polishing and LaTeX formatting assistance under direct author supervision.
+\end{itemize}
+
+\FloatBarrier
+\bibliography{../acm/references}
+
+\end{document}

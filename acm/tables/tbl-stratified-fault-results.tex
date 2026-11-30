@@ -12,7 +12,7 @@
 \multirow{3}{2.1cm}{\textbf{By Chaos Fault Class}}
 & \texttt{cpu-stress} ($n=11$) & $0/11$ ($0.0\%$, med $300.0\,\text{s}$) & $0/11$ ($0.0\%$, med $300.0\,\text{s}$) & $0/11$ ($0.0\%$, med $18.7\,\text{s}$) & $\mathbf{11/11}$ ($\mathbf{100.0\%}$, med $\mathbf{17.26\,\text{s}}$) & $\hat{A}_{12} = 1.000$ / $\delta = -1.000$ (Large) \\
 & \texttt{pod-kill} ($n=9$) & $3/9$ ($33.3\%$, med $300.0\,\text{s}$) & $4/9$ ($44.4\%$, med $27.7\,\text{s}$) & $0/9$ ($0.0\%$, med $20.1\,\text{s}$) & $\mathbf{9/9}$ ($\mathbf{100.0\%}$, med $\mathbf{3.16\,\text{s}}$) & $\hat{A}_{12} = 0.852$ / $\delta = -0.704$ (Large) \\
-& \texttt{network-delay} ($n=10$) & $3/10$ ($30.0\%$, med $300.0\,\text{s}$) & $3/10$ ($30.0\%$, med $300.0\,\text{s}$) & $0/10$ ($0.0\%$, med $17.8\,\text{s}$) & $\mathbf{5/10}$ ($\mathbf{50.0\%}$, med $\mathbf{37.70\,\text{s}}$) & $\hat{A}_{12} = 0.590$ / $\delta = -0.180$ (Small) \\
+& \texttt{network-delay} ($n=10$) & $3/10$ ($30.0\%$, med $300.0\,\text{s}$) & $3/10$ ($30.0\%$, med $300.0\,\text{s}$) & $0/10$ ($0.0\%$, med $17.8\,\text{s}$) & $\mathbf{5/10}$ ($\mathbf{50.0\%}$, med $\mathbf{37.70\,\text{s}}^*$) & $\hat{A}_{12} = 0.590$ / $\delta = -0.180$ (Small) \\
 \midrule
 \multirow{4}{2.1cm}{\textbf{By Target Service}}
 & \texttt{cart} ($n=8$) & $3/8$ ($37.5\%$) & $3/8$ ($37.5\%$) & $0/8$ ($0.0\%$) & $\mathbf{8/8}$ ($\mathbf{100.0\%}$) & PromQL + Loki + Tempo \\
@@ -20,5 +20,6 @@
 & \texttt{payment} ($n=7$) & $0/7$ ($0.0\%$) & $0/7$ ($0.0\%$) & $0/7$ ($0.0\%$) & $\mathbf{5/7}$ ($\mathbf{71.4\%}$) & PromQL ($5/5$ CPU + Kill) \\
 & \texttt{shipping} ($n=8$) & $3/8$ ($37.5\%$) & $4/8$ ($50.0\%$) & $0/8$ ($0.0\%$) & $\mathbf{5/8}$ ($\mathbf{62.5\%}$) & PromQL + Loki ($5/5$ CPU + Kill) \\
 \bottomrule
+\multicolumn{7}{l}{\tiny $^*$Raw convergence median across all $n=10$ \texttt{network-delay} trials (including $1$ misattribution at $39.64\,\text{s}$); resolved-only median ($n=5$) is $23.67\,\text{s}$, and accuracy-penalized median is $167.88\,\text{s}$.}
 \end{tabularx}
 \end{table*}

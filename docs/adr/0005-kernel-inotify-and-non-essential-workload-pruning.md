@@ -10,7 +10,7 @@
 O ambiente experimental executa um cluster Kubernetes multi-nó via K3d sobre WSL2 com restrição estrita de hardware por nó (`--cpus="2.0" --memory="4g" --memory-swap="4g"` em cada container de nó `server-0`, `agent-0` e `agent-1`), conforme especificado no desenho da tese. Dois gargalos sistêmicos foram diagnosticados em produção:
 
 1. **Exaustão de `fs.inotify.max_user_instances` (Padrão = 128)**:
-   - Como todos os containers K3d e pods (Promtail, Grafana Beyla, OpenTelemetry Collector, Cert-Manager e Chaos Mesh Controller) compartilham o limite de instâncias `inotify` do usuário no kernel host Linux/WSL2, o valor padrão `128` esgotava-se rapidamente.
+   - Como todos os containers K3d e pods (Promtail, OpenTelemetry Collector, Cert-Manager e Chaos Mesh Controller) compartilham o limite de instâncias `inotify` do usuário no kernel host Linux/WSL2, o valor padrão `128` esgotava-se rapidamente.
    - Isso causava `CrashLoopBackOff` contínuo no `chaos-controller-manager` com o erro `unable to start manager: {"error": "too many open files"}`, derrubando o webhook de admissão do Chaos Mesh (`502 Bad Gateway`).
 2. **Saturação de Memória RAM (`3988Mi / 4096Mi`) e *Page Thrashing* no nó `agent-0`**:
    - O chart `open-telemetry/opentelemetry-demo` (v3.1.0) inclui por padrão diversos subsistemas secundários que não existiam nas versões anteriores ou não fazem parte do caminho crítico síncrono de e-commerce avaliado no experimento:
