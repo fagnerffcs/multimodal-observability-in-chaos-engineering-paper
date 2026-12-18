@@ -37,7 +37,7 @@ Gurudu \& Devineni~\cite{gurudu2026chaos} (2025) & Framework \& Exp. & 5 REST Mi
 Nigam et al.~\cite{nigam2026aiaugmented} (2025) & Experimental (AI/RL) & Online Boutique, Sock-Shop & LitmusChaos, Chaos Mesh & Prometheus, Jaeger, GNN + Transformer + PPO RL & No ($MTTR$ only) & No & Yes ($10$ runs, CPU $\%$) \\
 Movva et al.~\cite{movva2026aidriven} (2025) & Empirical ($186$ trials) & Single 3-replica service (\texttt{orderapi}) & Custom OS/Container faults ($6$ classes) & Multi-signal rule engine (process, network, \texttt{/healthz}) & No ($MTTD$/$MTTR$) & Partial (No Tracing) & Yes ($\chi^2$, Welch's $t$) \\
 \midrule
-\textbf{This Work (2026)} & \textbf{Two-Phase Controlled Exp.} & \textbf{OTel Astronomy Shop (Polyglot K8s)} & \textbf{Chaos Mesh v2.6.3 ($3$ strata, $N=30$)} & \textbf{Vanilla CLI (L2) vs.\ Naive Trace (L3) vs.\ PANOPTES Multimodal (L4)} & \textbf{Yes ($MTTDiag$ \& $Acc$)} & \textbf{Yes (Exposes Span Bias)} & \textbf{Yes (Wilcoxon, Fisher, $\hat{A}_{12}$, KM)} \\
+\textbf{This Work (2026)} & \textbf{Two-Phase Controlled Exp.} & \textbf{OTel Astronomy Shop (Polyglot K8s)} & \textbf{Chaos Mesh v2.6.3 (Pilot $+$ $480$ conf.\ pairs)} & \textbf{CLI (\texttt{S3}/\texttt{S3-Top}/\texttt{S3+}) vs.\ Trace (L3) vs.\ PANOPTES (L4)} & \textbf{Yes ($MTTDiag$, $Acc$, FPR)} & \textbf{Yes (Span Bias + Ablations)} & \textbf{Yes (Holm, Wilcoxon, McNemar, RMST, Open-Loop)} \\
 \bottomrule
 \end{tabularx}
 \end{table*}

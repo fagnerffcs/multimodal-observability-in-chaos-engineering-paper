@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import argparse
 import atexit
 import csv
 from datetime import datetime, timezone
@@ -154,8 +155,8 @@ def wait_for_workload_recovery():
 
 def build_balanced_trial_schedule(num_trials, seed=RANDOM_SEED):
     """
-    Generates a paired, deterministic, balanced factorial schedule (identical to Scenario 4a):
-    10 network-delay, 10 pod-kill, and 10 cpu-stress distributed uniformly across TARGET_POOL.
+    Generates a paired, deterministic 3x4 factorial block schedule (identical to Scenario 4a):
+    11 cpu-stress, 10 network-delay, and 9 pod-kill (N=30, seed=42) across TARGET_POOL.
     """
     rng = random.Random(seed)
     chaos_types = ["network-delay", "pod-kill", "cpu-stress"]
@@ -865,17 +866,24 @@ def run_panoptes_rca_agent(t0, seen_traces, seen_logs, baseline_cpu, baseline_po
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Scenario 4b: PANOPTES Multimodal RCA")
+    parser.add_argument("--seed", type=int, default=RANDOM_SEED, help="Factorial block schedule seed (default: 42)")
+    args = parser.parse_args()
+    seed = args.seed
+    results_file = RESULTS_FILE if seed == RANDOM_SEED else f"scenario4b_optimized_trials_seed{seed}.csv"
+    evidence_file = EVIDENCE_LOG_FILE if seed == RANDOM_SEED else f"scenario4b_evidence_audit_seed{seed}.jsonl"
+
     print("======================================================================", flush=True)
-    print("  EXPERIMENT SCENARIO 4b: PANOPTES MULTIMODAL RCA + EVIDENCE AUDIT", flush=True)
+    print(f"  EXPERIMENT SCENARIO 4b: PANOPTES MULTIMODAL RCA + EVIDENCE AUDIT (SEED={seed})", flush=True)
     print("======================================================================", flush=True)
 
     ensure_port_forwards()
     seen_traces = set()
     seen_logs = set()
-    trial_schedule = build_balanced_trial_schedule(NUM_TRIALS, seed=RANDOM_SEED)
+    trial_schedule = build_balanced_trial_schedule(NUM_TRIALS, seed=seed)
 
-    with open(RESULTS_FILE, mode="w", newline="") as f_csv, \
-         open(EVIDENCE_LOG_FILE, mode="w") as f_audit:
+    with open(results_file, mode="w", newline="") as f_csv, \
+         open(evidence_file, mode="w") as f_audit:
 
         writer = csv.writer(f_csv)
         writer.writerow([

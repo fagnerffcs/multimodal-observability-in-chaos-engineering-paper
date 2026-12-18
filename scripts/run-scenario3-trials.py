@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import argparse
 import csv
 from datetime import datetime, timezone
 import json
@@ -47,8 +48,8 @@ def wait_for_workload_recovery():
 
 def build_balanced_trial_schedule(num_trials, seed=RANDOM_SEED):
     """
-    Paired, deterministic, balanced factorial schedule (identical to Scenarios 4a and 4b):
-    10 network-delay, 10 pod-kill, and 10 cpu-stress distributed uniformly across TARGET_POOL.
+    Paired, deterministic 3x4 factorial block schedule (identical to Scenarios 4a and 4b):
+    11 cpu-stress, 10 network-delay, and 9 pod-kill (N=30, seed=42) across TARGET_POOL.
     """
     rng = random.Random(seed)
     chaos_types = ["network-delay", "pod-kill", "cpu-stress"]
@@ -239,13 +240,19 @@ def run_vanilla_rca_agent(t0, t0_iso):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Scenario 3: Vanilla Baseline RCA")
+    parser.add_argument("--seed", type=int, default=RANDOM_SEED, help="Factorial block schedule seed (default: 42)")
+    args = parser.parse_args()
+    seed = args.seed
+    results_file = RESULTS_FILE if seed == RANDOM_SEED else f"scenario3_diagnostic_trials_seed{seed}.csv"
+
     print("======================================================================", flush=True)
-    print("  EXPERIMENT SCENARIO 3: VANILLA BASELINE + DETERMINISTIC RCA", flush=True)
+    print(f"  EXPERIMENT SCENARIO 3: VANILLA BASELINE + DETERMINISTIC RCA (SEED={seed})", flush=True)
     print("======================================================================", flush=True)
 
-    trial_schedule = build_balanced_trial_schedule(NUM_TRIALS, seed=RANDOM_SEED)
+    trial_schedule = build_balanced_trial_schedule(NUM_TRIALS, seed=seed)
 
-    with open(RESULTS_FILE, mode="w", newline="") as f:
+    with open(results_file, mode="w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow([
             "trial_id", "scenario", "chaos_type", "ground_truth",

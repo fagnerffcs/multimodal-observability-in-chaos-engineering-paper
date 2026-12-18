@@ -12,16 +12,20 @@ Este repositório contém o Pacote de Replicação (*Replication Package*) compl
 
 ```text
 .
-├── data/                                               # Datasets empíricos brutos e logs de auditoria
-│   ├── scenario1_workload_baseline.csv                 # Cenário 1: Consumo basal de CPU/RAM sem telemetria (N = 30, Δt = 16s)
-│   ├── scenario2_overhead_panoptes.csv                 # Cenário 2: Consumo de CPU/RAM com stack PANOPTES (N = 30, Δt = 16s)
-│   ├── scenario3_diagnostic_trials.csv                 # Cenário 3: Diagnóstico RCA via CLI nativo do K8s (N = 30, SEED = 42)
-│   ├── scenario3_diagnostic_trials_stratified.csv      # Cenário 3-Strat: Replicação independente via CLI nativo (N = 30, SEED = 42)
-│   ├── scenario4_diagnostic_trials.csv                 # Cenário 4a: Diagnóstico RCA monomodal via Tracing (N = 30, SEED = 42)
-│   ├── scenario4b_optimized_trials.csv                 # Cenário 4b: Diagnóstico RCA multimodal PANOPTES (N = 30, SEED = 42)
-│   └── scenario4b_evidence_audit.jsonl                 # Trilha de auditoria JSONL por rodada no Cenário 4b (N = 30 registros)
+├── data/                                               # Datasets empíricos brutos, ablações e campanha confirmatória
+│   ├── scenario1_workload_baseline.csv                 # Cenário 1: Baseline CPU/RAM sem telemetria (N = 30, Δt = 16s)
+│   ├── scenario2_overhead_panoptes.csv                 # Cenário 2: Overhead primário com Beyla passivo (N = 30, Δt = 16s)
+│   ├── scenario3_*.csv                                 # Cenário 3 (Log-Only, S3-Strat, S3-Top corrigido top→logs e *_logfirst, SEED=42/43)
+│   ├── scenario4*.csv / *.jsonl                        # Cenários 4a (T_span), 4a' (T_self), 4b (PANOPTES, SEED=42/43) e 4c (Uncorrelated)
+│   ├── replications/                                   # Replicações independentes de overhead (k = 5, enable_beyla=false vs. legado)
+│   ├── s1_aligned_rerun/ & s2_aligned_*/               # Reexecuções alinhadas S1/S2 isolando Beyla (ADR-0010)
+│   ├── power_analysis/                                 # Análise de poder binomial exata a priori (ADR-0009)
+│   ├── confirmatory/                                   # Campanha confirmatória pré-registrada (SEED=44–58, 480 pares: 450 falhas + 30 no-fault)
+│   ├── openloop_overhead/                              # Benchmark open-loop Poisson (2/5/10 req/s, k=3/política: 100%, head_10pct, tail)
+│   ├── polling_sensitivity/                            # Sensibilidade de cadência de polling {2, 4, 8}s (SEED=59, 36 pares)
+│   └── s3plus_validation/                              # Comparador nativo fortalecido S3-Plus vs. 4b (SEED=59–60, 64 pares)
 ├── docs/
-│   └── adr/                                            # Registros de Decisão Arquitetural e Metodológica (MADR 0001 a 0006)
+│   └── adr/                                            # Registros de Decisão Arquitetural e Metodológica (MADR 0001 a 0011)
 ├── figures/                                            # Figuras e diagramas do artigo (sem títulos internos)
 │   ├── fig-chaos-obs-arch.tex                          # Diagrama arquitetural em TikZ (Closed-Loop Chaos-Observability)
 │   ├── kaplan_meier_survival_curve.png                 # Curvas de sobrevivência de Kaplan-Meier P(T > t) (RQ01)
@@ -44,14 +48,14 @@ Este repositório contém o Pacote de Replicação (*Replication Package*) compl
 │   ├── run-scenario4-trials.py                         # Orquestrador RCA monomodal de Tracing — Cenário 4a (N = 30)
 │   ├── run-scenario4-optimized-trials.py               # Orquestrador RCA multimodal correlacionado PANOPTES — Cenário 4b (N = 30)
 │   └── analyze_multimodal_observability.py             # Inferência estatística não-paramétrica (RQ01–RQ03) e geração dos gráficos
-├── acm/                                                # Versão do artigo no formato ACM (sigconf)
+├── acm/                                                # Versão do artigo no formato ACM (sigconf) — atualizada (ADR-0001 a 0011)
 │   ├── sigconf.tex                                     # Documento principal LaTeX (template ACM sigconf)
 │   ├── references.bib                                  # Base bibliográfica BibTeX
 │   ├── sections/                                       # Código-fonte LaTeX modularizado por seções (01 a 07)
 │   ├── tables/                                         # Tabelas LaTeX modulares
 │   └── output/                                         # PDF compilado e artefatos auxiliares
-├── emse/                                               # Diretório reservado para submissão à EMSE (Springer)
-├── jss/                                                # Diretório reservado para submissão ao JSS (Elsevier)
+├── emse/                                               # Versão de periódico para EMSE (Springer `sn-jnl`) — atualizada (ADR-0001 a 0011)
+├── jss/                                                # Versão de periódico para JSS (Elsevier `elsarticle`) — atualizada (ADR-0001 a 0011)
 ├── LICENSE                                             # Licença MIT do pacote de replicação
 └── README.md                                           # Documentação detalhada do pacote de replicação
 ```
@@ -148,13 +152,14 @@ O pipeline automatizado pelos scripts espelha com rigor o experimento controlado
 
 ## 📊 Mapeamento e Aderência Metodológica (Questões de Pesquisa RQ01–RQ03)
 
-| Questão de Pesquisa (RQ) | Métrica / Regime Avaliado | Baseline CLI (Cenário 3 / 3-Strat — OMM L2) | Tracing Monomodal (Cenário 4a — OMM L3) | PANOPTES Multimodal (Cenário 4b — OMM L4) | Teste Estatístico / Evidência | Arquivo Correspondente |
+| Questão de Pesquisa (RQ) | Fase / Regime Avaliado | Baseline Nativo (`S3` / `S3-Top` / `S3-Plus`) | Tracing Monomodal (`4a` / `4a'`) | PANOPTES (`4b` / `4c`) | Teste Estatístico / Evidência | Diretório / Arquivo |
 |---|---|---|---|---|---|---|
-| **RQ01 — Eficiência Diagnóstica ($MTTDiag$)** | Mediana de $MTTDiag$ ($\text{IQR}$) e Média $\pm\text{DP}$ ($N=30$) | Med **$300.00\text{ s}$** ($\text{IQR}=0.0\text{ s}$) / Média $242.42 \pm 117.18\text{ s}$ | Med **$18.66\text{ s}$** ($100\%$ falsos-positivos a montante) | Med **$17.27\text{ s}$** ($\text{IQR}=17.08\text{ s}$) / Média **$54.52 \pm 98.41\text{ s}$** ($-94.24\%$) | Wilcoxon $W = 27.0, p = 3.06 \times 10^{-5}$; Mann-Whitney $U = 165.0, p = 4.55 \times 10^{-6}$; $\hat{A}_{12} = 0.817$ | `data/scenario3_diagnostic_trials.csv` & `data/scenario4b_optimized_trials.csv` |
-| **RQ01 — Análise de Sobrevivência** | Convergência temporal $P(T > t)$ até $T_{\text{max}} = 300\text{ s}$ | $80.0\%$ censurados à direita ($24/30$ sem diagnóstico) | $0\%$ diagnósticos corretos verificados | $83.3\%$ resolvidos até $37.7\text{ s}$ ($4/30$ censurados) | Kaplan-Meier Log-Rank $\chi^2 = 23.36, p = 1.34 \times 10^{-6}$ | `figures/kaplan_meier_survival_curve.png` |
-| **RQ02 — Acurácia Global de Causa-Raiz ($Acc$)** | Taxa de acerto exato sobre o microsserviço alvo ($N=30$) | **$6/30$ ($20.00\%$)** em S3 / **$7/30$ ($23.33\%$)** em S3-Strat | **$0/30$ ($0.00\%$)** (*Cascading Span Bias* no ingresso) | **$25/30$ ($83.33\%$)** ($1$ erro, $4$ *timeouts*) | Exato de Fisher $\text{OR} = 20.00, p = 7.74 \times 10^{-7}$; McNemar $p = 7.83 \times 10^{-5}$ | `data/scenario4_diagnostic_trials.csv` & `data/scenario4b_optimized_trials.csv` |
-| **RQ02 — Acurácia Estratificada por Falha** | `cpu-stress` ($n=11$), `pod-kill` ($n=9$), `network-delay` ($n=10$) | `cpu`: $0.0\%$ \| `kill`: $33.3\%$ \| `net`: $30.0\%$ | `cpu`: $0.0\%$ \| `kill`: $0.0\%$ \| `net`: $0.0\%$ | `cpu`: **$100.0\%$** ($17.26\text{ s}$) \| `kill`: **$100.0\%$** ($3.16\text{ s}$) \| `net`: **$50.0\%$** ($37.70\text{ s}$) | $\hat{A}_{12} = 1.000$ (`cpu`), $\hat{A}_{12} = 0.852$ (`kill`), $\hat{A}_{12} = 0.590$ (`net`) | `tables/tbl-stratified-fault-results.tex` |
-| **RQ03 — Overhead de Instrumentação ($N=30, \Delta t=16\text{s}$)** | Consumo de CPU e Memória RAM em Estado Estável | S1 Base ($R_{\text{S1}}$): **$749.9 \pm 66.5\text{ mCPU}$** / **$2193.1 \pm 24.4\text{ MiB}$** | — | S2 Obs ($R_{\text{obs}}$): **$189.5 \pm 43.5\text{ mCPU}$** ($9.51\% \pm 2.14\%$ de $R_{\text{work}}^{\text{CPU}}$) / **$3235.7\text{ MiB}$** | Teste Unilateral contra teto $\theta = 15\%$: $p = 6.52 \times 10^{-9}$ | `data/scenario1_workload_baseline.csv` & `data/scenario2_overhead_panoptes.csv` |
+| **RQ01 — Eficiência ($MTTDiag$, Piloto)** | `SEED=42` ($N=30$, exploratório) | `S3`: RMST `242.42 s` \| `S3-Top` (`top→logs`): RMST `84.36 s` (med `26.47 s`) | `4a`: `18.66 s` TTFA (`0%` Acc) \| `4a'`: RMST `203.07 s` | `4b`: RMST **`63.20 s`** (med **`17.27 s`**) \| `4c`: RMST `59.32 s` | `4b vs. S3`: Log-Rank $p = 1.34 \times 10^{-6}$; `4b vs. S3-Top`: Log-Rank $p = 0.249$ ($N=30$) | `data/scenario3_kubectl_top_trials.csv` & `data/scenario4b_optimized_trials.csv` |
+| **RQ01 — Confirmatório P2 ($MTTDiag$)** | **`SEED=44–58` ($n=450$ pares, ADR-0009)** | `S3-Top`: RMST `86.94 s` (med `26.17 s`) | — | `4b`: RMST **`24.45 s`** (med **`16.79 s`**), $\Delta = -62.48\,\text{s}$ | Wilcoxon $W=22{,}799$, **Holm $p = 3.55 \times 10^{-22}$** (Confirmado) | `data/confirmatory/` |
+| **RQ02 — Acurácia e Ablações (Piloto)** | `SEED=42` / `SEED=43` ($N=30$ cada) | `S3`: `20.0%` \| `S3-Top`: **`76.7%`** (`42`), **`73.3%`** (`43`) (`100%` CPU/Kill, `0/15` gRPC) | `4a`: `0.0%` \| `4a'` ($T_{\text{self}}$): **`40.0%`** (`12/30`) | `4b`: **`83.3%`** (`42`), **`80.0%`** (`43`) \| `4c`: **`86.7%`** ($p=1.0$ vs. `4b`) | `4b vs. 4a'`: McNemar $p = 9.77 \times 10^{-4}$; `4b vs. S3-Top`: $p = 0.727$ ($N=30$) | `data/scenario4a_selftime_trials.csv` & `data/scenario4c_uncorrelated_trials.csv` |
+| **RQ02 — Confirmatório P1 & FPR** | **`SEED=44–58` ($450$ falhas + $30$ `no-fault`)** | `S3-Top`: `network-delay` `23.81%` (`0/111` gRPC); Global `74.22%`; `no-fault` FPR `16.67%` | — | `4b`: `network-delay` **`90.48%`** (`97/111` = **`87.39%`** gRPC); Global **`95.33%`**; FPR `23.33%` | P1 McNemar ($98/0$): **Holm $p = 1.26 \times 10^{-29}$** (Confirmado); FPR $p = 0.688$ | `data/confirmatory/` |
+| **RQ02 — Robustez (ADR-0011)** | Polling `{2,4,8}s` (`36` pares) & `S3-Plus` (`64` pares) | `S3-Top` `{2,4,8}s`: `75.0%` \| `S3-Plus`: Global `75.00%`, gRPC `0.00%` (`0/15`) | — | `4b` `{2,4,8}s`: **`83.3–91.7%`** \| vs. `S3-Plus`: Global **`95.00%`**, gRPC **`86.67%`** | `S3-Plus` McNemar $p = 0.0018$ (global) / $p = 0.00024$ (gRPC); `0` events/RAM hits | `data/polling_sensitivity/` & `data/s3plus_validation/` |
+| **RQ03 — Overhead & *Open-Loop* (ADR-0010/0011)** | $k=5$ clusters (sem Beyla) + *Open-Loop* `2/5/10 req/s` ($k=3$/política) | S1 *Open-Loop* (`10 req/s`): `264.3 mCPU`, `p95=24.8 ms` (`0/3` cont.) | — | Core `S2` ($k=5$, sem Beyla): **`101.2 mCPU`** (`10.46%` work) / **`1,641 MiB`** (**`20.03%`** de `8 GiB`); Beyla: `+1.09–1.18 GiB` | *Open-Loop* `10 req/s`: contenção bimodal em `5/9` deployments mesmo com `head_10pct` e `tail` → exige *node pools* dedicados | `data/replications/` & `data/openloop_overhead/` |
 
 ---
 

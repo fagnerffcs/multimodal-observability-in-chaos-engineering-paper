@@ -3,9 +3,32 @@
   hosts: localhost
   connection: local
   vars:
+    k8s_substrate: "k3d"
     monitoring_namespace: "monitoring"
     app_namespace: "otel-demo"
     chaos_namespace: "chaos-mesh"
+    chaos_mesh_socket_path: "/run/k3s/containerd/containerd.sock"
+    tempo_storage_class: "local-path"
+    grafana_service_type: "NodePort"
+    grafana_node_port: 32000
+    dedicated_observability_pool: false
+    observability_node_selector: {}
+    observability_toleration_enabled: false
+    observability_tolerations: "{{ [{'key': 'panoptes.io/role', 'operator': 'Equal', 'value': 'observability', 'effect': 'NoSchedule'}] if (dedicated_observability_pool | bool and observability_toleration_enabled | bool) else [] }}"
+    trace_sampling_policy: "none"
+    otel_collector_contrib_image: "otel/opentelemetry-collector-contrib:0.114.0"
+    strip_monitoring_probes: true
+    enable_beyla: false
+    # Pinned Helm chart versions (ADR-0009 / ADR-0010 reproducibility lock)
+    cert_manager_chart_version: "v1.21.3"
+    kube_prometheus_stack_chart_version: "94.2.0"
+    loki_chart_version: "7.7.0"
+    promtail_chart_version: "6.17.1"
+    tempo_chart_version: "1.24.4"
+    otel_operator_chart_version: "0.129.2"
+    beyla_chart_version: "1.16.21"
+    otel_demo_chart_version: "0.42.8"
+    chaos_mesh_chart_version: "2.6.3"
 
   tasks:
     - name: Ensure required namespaces exist
@@ -42,6 +65,7 @@
           kubernetes.core.helm:
             name: cert-manager
             chart_ref: jetstack/cert-manager
+            chart_version: "{{ cert_manager_chart_version }}"
             release_namespace: cert-manager
             create_namespace: true
             wait: true
@@ -68,8 +92,23 @@
                     enabled: true
                     label: grafana_dashboard
                 service:
-                  type: NodePort
-                  nodePort: 32000
+                  type: {{ grafana_service_type }}
+              {% if grafana_service_type == 'NodePort' %}
+                  nodePort: {{ grafana_node_port }}
+              {% endif %}
+              {% if dedicated_observability_pool | bool and observability_node_selector | length > 0 %}
+                nodeSelector:
+              {% for k, v in observability_node_selector.items() %}
+                  {{ k }}: "{{ v }}"
+              {% endfor %}
+              {% endif %}
+              {% if observability_tolerations | length > 0 %}
+                tolerations:
+                  - key: "panoptes.io/role"
+                    operator: "Equal"
+                    value: "observability"
+                    effect: "NoSchedule"
+              {% endif %}
                 enabled: true
                 additionalDataSources:
                   - name: Loki
@@ -125,6 +164,19 @@
                   scrapeInterval: 15s
                   enableRemoteWriteReceiver: true
                   serviceMonitorSelectorNilUsesHelmValues: false
+              {% if dedicated_observability_pool | bool and observability_node_selector | length > 0 %}
+                  nodeSelector:
+              {% for k, v in observability_node_selector.items() %}
+                    {{ k }}: "{{ v }}"
+              {% endfor %}
+              {% endif %}
+              {% if observability_tolerations | length > 0 %}
+                  tolerations:
+                    - key: "panoptes.io/role"
+                      operator: "Equal"
+                      value: "observability"
+                      effect: "NoSchedule"
+              {% endif %}
                   resources:
                     requests:
                       cpu: 100m
@@ -132,11 +184,24 @@
                     limits:
                       cpu: 1000m
                       memory: 2Gi
+              {% if dedicated_observability_pool | bool and observability_node_selector | length > 0 %}
+              alertmanager:
+                alertmanagerSpec:
+                  nodeSelector:
+              {% for k, v in observability_node_selector.items() %}
+                    {{ k }}: "{{ v }}"
+              {% endfor %}
+              {% if observability_tolerations | length > 0 %}
+                  tolerations:
+                    - key: "panoptes.io/role"
+                      operator: "Equal"
+                      value: "observability"
+                      effect: "NoSchedule"
+              {% endif %}
+              {% endif %}
               prometheus-node-exporter:
                 hostRootFsMount:
                   enabled: false
-                extraArgs:
-                  - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|mnt|var/lib/docker/.+|var/lib/kubelet/.+|run/containerd/.+)($|/)
               kube-state-metrics:
                 resources:
                   requests:
@@ -147,6 +212,7 @@
         - name: Install/upgrade kube-prometheus-stack
           shell: |
             helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+              --version {{ kube_prometheus_stack_chart_version }} \
               -n monitoring \
               --create-namespace \
               --timeout 20m \
@@ -157,6 +223,7 @@
           kubernetes.core.helm:
             name: loki
             chart_ref: grafana/loki
+            chart_version: "{{ loki_chart_version }}"
             release_namespace: "{{ monitoring_namespace }}"
             wait: true
             timeout: "10m"
@@ -169,7 +236,7 @@
                 storage:
                   type: filesystem
                 useTestSchema: true
-              singleBinary: { replicas: 1 }
+              singleBinary: "{{ {'replicas': 1} | combine({'nodeSelector': observability_node_selector} if (dedicated_observability_pool | bool and observability_node_selector | length > 0) else {}) | combine({'tolerations': observability_tolerations} if (observability_tolerations | length > 0) else {}) }}"
               read: { replicas: 0 }
               write: { replicas: 0 }
               backend: { replicas: 0 }
@@ -183,10 +250,13 @@
           kubernetes.core.helm:
             name: promtail
             chart_ref: grafana/promtail
+            chart_version: "{{ promtail_chart_version }}"
             release_namespace: "{{ monitoring_namespace }}"
             wait: false
             timeout: "10m"
             values:
+              tolerations:
+                - operator: Exists
               config:
                 clients:
                   - url: http://loki:3100/loki/api/v1/push
@@ -195,13 +265,16 @@
           kubernetes.core.helm:
             name: tempo
             chart_ref: grafana/tempo
+            chart_version: "{{ tempo_chart_version }}"
             release_namespace: "{{ monitoring_namespace }}"
             wait: false
             timeout: "10m"
             values:
+              nodeSelector: "{{ observability_node_selector if (dedicated_observability_pool | bool) else {} }}"
+              tolerations: "{{ observability_tolerations }}"
               persistence:
                 enabled: true
-                storageClass: "local-path"
+                storageClass: "{{ tempo_storage_class }}"
                 size: 10Gi
               tempo:
                 memBallastSizeMbs: 0
@@ -260,6 +333,7 @@
           kubernetes.core.helm:
             name: opentelemetry-operator
             chart_ref: open-telemetry/opentelemetry-operator
+            chart_version: "{{ otel_operator_chart_version }}"
             release_namespace: "{{ monitoring_namespace }}"
             wait: true
             values:
@@ -291,6 +365,22 @@
                 name: panoptes-collector
                 namespace: monitoring
               spec:
+              {% if trace_sampling_policy == 'tail_latency_error' %}
+                image: {{ otel_collector_contrib_image }}
+              {% endif %}
+              {% if dedicated_observability_pool | bool and observability_node_selector | length > 0 %}
+                nodeSelector:
+              {% for k, v in observability_node_selector.items() %}
+                  {{ k }}: "{{ v }}"
+              {% endfor %}
+              {% endif %}
+              {% if observability_tolerations | length > 0 %}
+                tolerations:
+                  - key: "panoptes.io/role"
+                    operator: "Equal"
+                    value: "observability"
+                    effect: "NoSchedule"
+              {% endif %}
                 config: |
                   receivers:
                     otlp:
@@ -300,6 +390,25 @@
                           endpoint: 0.0.0.0:4318
                   processors:
                     batch: {}
+              {% if trace_sampling_policy == 'tail_latency_error' %}
+                    tail_sampling:
+                      decision_wait: 10s
+                      num_traces: 50000
+                      expected_new_traces_per_sec: 100
+                      policies:
+                        - name: errors-policy
+                          type: status_code
+                          status_code:
+                            status_codes: [ERROR]
+                        - name: high-latency-policy
+                          type: latency
+                          latency:
+                            threshold_ms: 500
+                        - name: baseline-probabilistic
+                          type: probabilistic
+                          probabilistic:
+                            sampling_percentage: 10
+              {% endif %}
                   exporters:
                     otlp/tempo:
                       endpoint: "tempo.monitoring.svc.cluster.local:4317"
@@ -312,7 +421,11 @@
                     pipelines:
                       traces:
                         receivers: [otlp]
+              {% if trace_sampling_policy == 'tail_latency_error' %}
+                        processors: [tail_sampling, batch]
+              {% else %}
                         processors: [batch]
+              {% endif %}
                         exporters: [otlp/tempo]
             mode: '0644'
 
@@ -339,7 +452,32 @@
                 - port: prom-metrics
                   interval: 30s
 
+        - name: Install Grafana Beyla (eBPF Network Telemetry)
+          when: enable_beyla | default(false) | bool
+          kubernetes.core.helm:
+            name: beyla
+            chart_ref: grafana/beyla
+            chart_version: "{{ beyla_chart_version }}"
+            release_namespace: "{{ monitoring_namespace }}"
+            wait: true
+            timeout: "10m"
+            values:
+              config:
+                data:
+                  attributes:
+                    kubernetes:
+                      enable: true
+                  network:
+                    enable: true
+                  discovery:
+                    services:
+                      - k8s_namespace: "{{ app_namespace }}"
+              env:
+                OTEL_EXPORTER_OTLP_ENDPOINT: "http://panoptes-collector-collector.monitoring.svc.cluster.local:4318"
+                BEYLA_METRICS_INTERVAL: "10s"
+
         - name: Strip liveness and readiness probes from ALL monitoring workloads (Universal Safety Patch)
+          when: strip_monitoring_probes | bool
           shell: |
             for kind in deployment statefulset daemonset; do
               for name in $(kubectl get $kind -n {{ monitoring_namespace }} -o jsonpath='{.items[*].metadata.name}'); do
@@ -359,6 +497,7 @@
           kubernetes.core.helm:
             name: telemetry-shop
             chart_ref: open-telemetry/opentelemetry-demo
+            chart_version: "{{ otel_demo_chart_version }}"
             release_namespace: "{{ app_namespace }}"
             wait: false
             timeout: "20m"
@@ -371,12 +510,37 @@
                 enabled: false
               opentelemetry-collector:
                 enabled: false
+              default:
+                envOverrides:
+                  - name: OTEL_TRACES_SAMPLER
+                    value: "{{ 'parentbased_traceidratio' if trace_sampling_policy == 'head_10pct' else 'parentbased_always_on' }}"
+                  - name: OTEL_TRACES_SAMPLER_ARG
+                    value: "{{ '0.10' if trace_sampling_policy == 'head_10pct' else '1.0' }}"
               global:
                 collector:
                   endpoint: "panoptes-collector-collector.monitoring:4317"
                 env:
                   - name: OTEL_EXPORTER_OTLP_ENDPOINT
                     value: "http://panoptes-collector-collector.monitoring:4317"
+                  - name: OTEL_TRACES_SAMPLER
+                    value: "{{ 'parentbased_traceidratio' if trace_sampling_policy == 'head_10pct' else 'parentbased_always_on' }}"
+                  - name: OTEL_TRACES_SAMPLER_ARG
+                    value: "{{ '0.10' if trace_sampling_policy == 'head_10pct' else '1.0' }}"
+
+        - name: Enforce SDK-level head sampling policy across all application deployments
+          when: trace_sampling_policy != 'none' or k8s_substrate == 'gke'
+          shell: |
+            SAMPLER="{{ 'parentbased_traceidratio' if trace_sampling_policy == 'head_10pct' else 'parentbased_always_on' }}"
+            SAMPLER_ARG="{{ '0.10' if trace_sampling_policy == 'head_10pct' else '1.0' }}"
+            kubectl set env deployment --all -n {{ app_namespace }} \
+              OTEL_TRACES_SAMPLER="${SAMPLER}" \
+              OTEL_TRACES_SAMPLER_ARG="${SAMPLER_ARG}"
+            for dep in $(kubectl get deployment -n {{ app_namespace }} -o jsonpath='{range .items[?(@.spec.replicas>0)]}{.metadata.name}{" "}{end}'); do
+              kubectl rollout status deployment/"${dep}" -n {{ app_namespace }} --timeout=180s || true
+            done
+          args:
+            executable: /bin/bash
+          changed_when: true
 
         - name: Intercept DNS requests to the default collector
           kubernetes.core.k8s:
@@ -406,7 +570,7 @@
           kubernetes.core.helm:
             name: chaos-mesh
             chart_ref: chaos-mesh/chaos-mesh
-            chart_version: "2.6.3"
+            chart_version: "{{ chaos_mesh_chart_version }}"
             release_namespace: "{{ chaos_namespace }}"
             wait: false
             values:
@@ -416,7 +580,7 @@
                   pauseImage: "registry.k8s.io/pause:3.9"
               chaosDaemon:
                 runtime: containerd
-                socketPath: /run/k3s/containerd/containerd.sock
+                socketPath: "{{ chaos_mesh_socket_path }}"
               dashboard:
                 create: false
               dnsServer:
